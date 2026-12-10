@@ -2,6 +2,7 @@
 import { h, api, icon } from './common.js?v=3';
 
 const POLL_LABEL = '답변 확인';
+const POLL_LABELS = [POLL_LABEL, '분석 상태 확인']; // 목업 · 운영 엔진
 const POLL_EVERY_MS = 3000;
 const POLL_MAX = 40; // 3초 × 40회 = 2분
 
@@ -25,10 +26,10 @@ export function render(text) {
   return frag;
 }
 
-/** 대기 상태: 바로연결 버튼이 “답변 확인” 하나뿐인 응답 */
+/** 대기 상태: 바로연결 버튼이 “답변 확인”(엔진은 “분석 상태 확인”) 하나뿐인 응답 */
 export function isPending(reply) {
   const q = reply && reply.quickReplies;
-  return Array.isArray(q) && q.length === 1 && (q[0].label === POLL_LABEL || q[0].text === POLL_LABEL);
+  return Array.isArray(q) && q.length === 1 && (POLL_LABELS.includes(q[0].label) || POLL_LABELS.includes(q[0].text));
 }
 
 function newSid() {
@@ -130,18 +131,20 @@ export function mountChat(root, { endpoint = '/api/chat/message' } = {}) {
     polls = 0;
   }
 
+  let pollText = POLL_LABEL;
+
   function schedulePoll(extra) {
     if (polls >= POLL_MAX) {
       stopTyping();
-      addBot('답변이 늦어지고 있어요. 잠시 뒤 ‘답변 확인’을 눌러 주세요.');
-      setQuick([{ label: POLL_LABEL, text: POLL_LABEL, extra }]);
+      addBot(`답변이 늦어지고 있어요. 잠시 뒤 ‘${pollText}’을 눌러 주세요.`);
+      setQuick([{ label: pollText, text: pollText, extra }]);
       stopPoll();
       return;
     }
     polls += 1;
     pollTimer = setTimeout(async () => {
       try {
-        const reply = await post(POLL_LABEL, extra);
+        const reply = await post(pollText, extra);
         handle(reply, true);
       } catch (err) {
         stopTyping();
@@ -156,6 +159,7 @@ export function mountChat(root, { endpoint = '/api/chat/message' } = {}) {
       if (!fromPoll) addBot(reply.text);
       setQuick([]);
       startTyping();
+      pollText = reply.quickReplies[0].text || reply.quickReplies[0].label;
       schedulePoll(reply.quickReplies[0].extra);
       return;
     }

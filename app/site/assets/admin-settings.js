@@ -108,6 +108,7 @@ export async function viewModels(rerender) {
     h('section.panel',
       h('h2', '채널별 응답 모델'),
       h('p.desc', '‘AI 답변 받기’를 누르면 고른 모델이 공고문 근거로 답합니다. ‘둘 다 비교’는 두 모델의 답을 한 번에 보여 주고, 각 모델 요금이 따로 나갑니다.'),
+      cfg.engineRelay && h('p.warn-note', '지금은 카카오톡과 웹 채팅이 운영 상담 엔진에 연결돼 있어요. 두 채널의 ‘AI 답변 받기’는 엔진 설정(Sol)을 따르고, 여기서 고른 값은 엔진이 Qwen 선택을 지원하면 적용됩니다. Qwen 키와 연결 확인은 지금도 쓸 수 있어요.'),
       h('div.rows',
         h('div.row', h('div', h('b', '카카오톡 채널'), h('small', '카카오 스킬 응답')), kakao),
         h('div.row', h('div', h('b', '웹 · 테스트 채팅'), h('small', '사이트 채팅과 관리자 테스트 채팅')), web)),

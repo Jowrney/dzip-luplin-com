@@ -1,7 +1,7 @@
 // 될집 Dzip — 관리자 콘솔
 import { $, h, api, num, ago, copy, icon, docButtons, docChips } from './common.js?v=3';
-import { render } from './chat.js?v=5';
-import { viewModels, viewAutorag, viewUpdates } from './admin-settings.js?v=1';
+import { render } from './chat.js?v=6';
+import { viewModels, viewAutorag, viewUpdates } from './admin-settings.js?v=2';
 
 const MENU = [
   { path: '#/', label: '대시보드', icon: 'home' },
@@ -224,7 +224,7 @@ async function viewDocs(category) {
 /* ---------- 테스트 채팅 ---------- */
 
 async function viewPlayground() {
-  loadDash().catch(() => {});
+  await loadDash().catch(() => {});
   const log = h('div.play-log', { role: 'log', 'aria-live': 'polite' });
   const quick = h('div.play-quick');
   const input = h('input.input', { type: 'text', placeholder: '메시지 입력', maxlength: '1000', 'aria-label': '메시지 입력' });
@@ -234,6 +234,7 @@ async function viewPlayground() {
     h('option', { value: 'sol' }, 'AI 모델: Sol'),
     h('option', { value: 'qwen' }, 'AI 모델: Qwen'),
     h('option', { value: 'compare' }, 'AI 모델: 둘 다 비교'));
+  if (dash?.server?.engineRelay) modelSel.hidden = true; // 운영 엔진 중계 중에는 엔진 모델을 따름
   let busy = false;
 
   const add = (who, text) => {

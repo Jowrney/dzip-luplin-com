@@ -4,7 +4,8 @@
 
 - 운영: `ops/serve_channel.py`가 `serve(8767, key, Skill(allow_sol=True), web_sol=...)`를 부릅니다.
 - 로컬 미리보기: 키를 주지 않으면 임시 키로 `/kakao/skill`을 잠급니다.
-- `dzip_kakao.Skill`이 아직 없으면 `dzip_mock.MockSkill`로 화면을 돌립니다.
+- `--engine http://127.0.0.1:18766`이면 웹 채팅을 운영 상담 엔진의 /kakao/skill로 중계하고(`dzip_relay`),
+  없으면 `dzip_mock.MockSkill`로 화면을 돌립니다.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ SETTINGS_FILE = APP_DIR / "dzip-settings.json"
 
 AI = "AI 답변 받기"
 POLL = "답변 확인"
+POLLS = (POLL, "분석 상태 확인")  # 목업 · 운영 엔진
 RESET = "다른 공고 찾기"
 
 MAX_BODY = 65_536
@@ -193,7 +195,7 @@ class Site:
         gen = lib.generation.get("id") or ""
         cached = self._overview_cache
         if cached and cached[0] == gen and gen:
-            return cached[1]
+            return {**cached[1], "chat": {"aiAnswers": self.web_ai()}}
         data = {
             "generation": gen,
             "counts": lib.counts(),
@@ -227,6 +229,7 @@ class Site:
                 "skillCalls": self.skill_calls,
                 "webMessages": self.web_messages,
                 "mockSkill": type(self.skill).__name__ == "MockSkill",
+                "engineRelay": type(self.skill).__name__ == "RelaySkill",
             },
             "conversations": conv,
             "kakao": {
@@ -238,6 +241,8 @@ class Site:
 
     def _mode_label(self, channel: str) -> str:
         cfg = self.config.get()["llm"]["providers"]
+        if type(self.skill).__name__ == "RelaySkill":  # 운영 엔진 중계: AI 답변은 엔진(Sol)이 만듦
+            return f"운영 엔진 · {cfg['sol']['model']}"
         return {"sol": cfg["sol"]["model"], "qwen": cfg["qwen"]["model"],
                 "compare": f"{cfg['sol']['model']} + {cfg['qwen']['model']} 비교", "off": "사용 안 함"}[self.config.channel_mode(channel)]
 
@@ -277,7 +282,7 @@ class Site:
         if extra is not None and not isinstance(extra, dict):
             return 400, {"error": "extra 형식이 맞지 않아요."}
         text = text.strip()
-        is_poll = _plain(text) == POLL
+        is_poll = _plain(text) in POLLS
         if channel == "web":
             limiter = self.poll_limit if is_poll else self.web_limit
             if not limiter.allow(ip or "-"):
@@ -489,7 +494,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.error(400, "category는 notice 또는 law예요.")
                 return self.send_json(200, {"docs": site.library().list(cat)})
             if path == "/api/admin/settings":
-                return self.send_json(200, site.config.public())
+                return self.send_json(200, {**site.config.public(), "engineRelay": type(site.skill).__name__ == "RelaySkill"})
             if path == "/api/admin/autorag/yaml":
                 return self.send_json(200, {"yaml": site.config.autorag_yaml()})
             if path == "/api/admin/updates":
@@ -591,13 +596,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, site.config.public())
 
 
-def default_skill():
-    try:
-        from dzip_kakao import Skill  # 서버 쪽 엔진이 준비되면 이쪽을 씁니다
-        return Skill(allow_sol=True)
-    except ImportError:
-        from dzip_mock import MockSkill
-        return MockSkill(allow_sol=True)
+def default_skill(engine: str = "", key: str = ""):
+    """운영: --engine 주소가 있으면 상담 엔진의 /kakao/skill로 중계. 없으면 목업."""
+    if engine:
+        from dzip_relay import RelaySkill
+        bot = os.environ.get("DZIP_BOT_ID") or (load_settings().get("kakao") or {}).get("botId", "")
+        return RelaySkill(engine, key, bot)
+    from dzip_mock import MockSkill
+    return MockSkill(allow_sol=True)
 
 
 def serve(port: int, key: str, skill, web_sol: bool = False, host: str = "127.0.0.1") -> None:
@@ -622,15 +628,19 @@ def main() -> int:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--web-sol", action="store_true", help="웹 채팅에서도 AI 답변 제공")
     ap.add_argument("--key-stdin", action="store_true", help="스킬 키를 표준입력 첫 줄에서 읽음")
+    ap.add_argument("--engine", default=os.environ.get("DZIP_ENGINE_URL", ""), help="상담 엔진 주소 (예: http://127.0.0.1:18766)")
     args = ap.parse_args()
     if args.key_stdin:
         key = sys.stdin.readline().strip()
-        if len(key) < 24 or not key.isascii():
-            print("스킬 키는 24자 이상 ASCII여야 해요.", file=sys.stderr)
+        if len(key) < 16 or not key.isascii():
+            print("스킬 키는 16자 이상 ASCII여야 해요.", file=sys.stderr)
             return 1
     else:
         key = secrets.token_urlsafe(32)  # 로컬 미리보기: 아무도 모르는 임시 키로 스킬 경로를 잠금
-    serve(args.port, key, default_skill(), web_sol=args.web_sol or os.environ.get("DZIP_WEB_SOL") == "1", host=args.host)
+    if args.engine and not args.key_stdin:
+        print("--engine 은 엔진과 같은 스킬 키를 --key-stdin 으로 받아야 해요.", file=sys.stderr)
+        return 1
+    serve(args.port, key, default_skill(args.engine, key), web_sol=args.web_sol or os.environ.get("DZIP_WEB_SOL") == "1", host=args.host)
     return 0
 
 
