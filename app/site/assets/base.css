@@ -61,7 +61,7 @@ code, .mono { font-family: var(--mono); }
 
 /* 로고 */
 .logo { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; letter-spacing: -0.02em; color: var(--ink); }
-.logo img { width: 26px; height: 26px; }
+.logo img:not(.logo-img) { width: 26px; height: 26px; }
 .logo .sep { width: 1px; height: 16px; background: var(--border); }
 
 /* 버튼 */
@@ -167,3 +167,4 @@ code, .mono { font-family: var(--mono); }
 .pill.md { height: 32px; }
 .pill.close { height: 36px; padding: 0 16px; border-color: var(--accent-3); }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; }
+.logo-img { display: block; height: 30px; width: auto; }

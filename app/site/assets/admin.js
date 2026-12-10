@@ -1,6 +1,7 @@
-// 될집 Dzip — 관리자 콘솔 (읽기 전용)
-import { $, h, api, num, ago, copy, icon, docButtons, docChips } from './common.js?v=2';
-import { render } from './chat.js?v=4';
+// 될집 Dzip — 관리자 콘솔
+import { $, h, api, num, ago, copy, icon, docButtons, docChips } from './common.js?v=3';
+import { render } from './chat.js?v=5';
+import { viewModels, viewAutorag, viewUpdates } from './admin-settings.js?v=1';
 
 const MENU = [
   { path: '#/', label: '대시보드', icon: 'home' },
@@ -10,6 +11,10 @@ const MENU = [
   { group: '대화' },
   { path: '#/playground', label: '테스트 채팅', icon: 'flow' },
   { path: '#/logs', label: '현재 대화', icon: 'chat' },
+  { group: '설정' },
+  { path: '#/models', label: 'AI 모델', icon: 'cpu' },
+  { path: '#/autorag', label: 'AutoRAG', icon: 'sliders' },
+  { path: '#/updates', label: '자동 갱신', icon: 'clock' },
   { group: '연결' },
   { path: '#/kakao', label: '카카오톡', icon: 'key' },
 ];
@@ -110,6 +115,9 @@ const ROUTES = {
   '#/kb/law': { title: '법령·규정', view: () => viewDocs('law') },
   '#/playground': { title: '테스트 채팅', view: viewPlayground },
   '#/logs': { title: '현재 대화', view: viewLogs },
+  '#/models': { title: 'AI 모델', view: () => viewModels(route) },
+  '#/autorag': { title: 'AutoRAG 설정', view: () => viewAutorag(route) },
+  '#/updates': { title: '자동 갱신', view: () => viewUpdates(route) },
   '#/kakao': { title: '카카오톡', view: viewKakao },
 };
 
@@ -161,7 +169,8 @@ async function viewDashboard() {
         h('p.desc', `시작 ${s.startedAt || '-'} · ${uptime(s.uptimeSeconds)}`),
         h('dl.kv',
           kv(h('span', '카카오톡 AI 답변', h('small', s.kakaoSol?.model || '-')), onOff(s.kakaoSol?.on)),
-          kv(h('span', '웹 테스트 채팅 AI 답변', h('small', `DZIP_WEB_SOL · 시간당 ${num(s.webSol?.hourly)}회`)), onOff(s.webSol?.on)),
+          kv(h('span', '웹 채팅 AI 답변', h('small', `${s.webSol?.model || '-'} · 시간당 ${num(s.webSol?.hourly)}회`)), onOff(s.webSol?.on)),
+          kv(h('span', '공고 자동 갱신', h('small', '관리자 › 자동 갱신')), s.autoUpdate ? h('span.chip.round.ok', `다음 ${s.autoUpdate}`) : onOff(false)),
           kv(h('span', '카카오 스킬 호출', h('small', '서버 시작 이후')), `${num(s.skillCalls)}건`),
           kv(h('span', '웹 채팅 메시지', h('small', '서버 시작 이후')), `${num(s.webMessages)}건`)))),
     h('section.panel',
@@ -220,6 +229,11 @@ async function viewPlayground() {
   const quick = h('div.play-quick');
   const input = h('input.input', { type: 'text', placeholder: '메시지 입력', maxlength: '1000', 'aria-label': '메시지 입력' });
   const sendBtn = h('button.btn.btn-primary', { type: 'submit' }, '보내기');
+  const modelSel = h('select.input.model-sel', { 'aria-label': 'AI 답변 모델' },
+    h('option', { value: '' }, 'AI 모델: 웹 설정 따름'),
+    h('option', { value: 'sol' }, 'AI 모델: Sol'),
+    h('option', { value: 'qwen' }, 'AI 모델: Qwen'),
+    h('option', { value: 'compare' }, 'AI 모델: 둘 다 비교'));
   let busy = false;
 
   const add = (who, text) => {
@@ -237,7 +251,7 @@ async function viewPlayground() {
     const wait = h('div.pb.bot.wait', '…');
     log.append(wait);
     try {
-      const reply = await api('/api/admin/chat', { method: 'POST', body: { text: value, extra: extra || null } });
+      const reply = await api('/api/admin/chat', { method: 'POST', body: { text: value, extra: extra || null, model: modelSel.value || null } });
       wait.remove();
       add('bot', reply.text);
       quick.replaceChildren(...(reply.quickReplies || []).map((q) => h('button.pill.md', {
@@ -260,7 +274,7 @@ async function viewPlayground() {
   return h('section.panel',
     h('h2', '카카오 채널과 같은 스킬로 대화'),
     h('p.desc', '운영 중인 스킬에 직접 묻습니다. ‘AI 답변 받기’도 카카오톡과 똑같이 동작해요. 처리 중이면 ‘답변 확인’을 눌러 결과를 받습니다.'),
-    h('div.tools', h('button.pill.md', { type: 'button', onclick: reset }, icon('refresh', 14), '처음부터')),
+    h('div.tools', modelSel, h('button.pill.md', { type: 'button', onclick: reset }, icon('refresh', 14), '처음부터')),
     h('div.play', log, quick, form));
 }
 

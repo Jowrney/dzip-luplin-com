@@ -118,11 +118,24 @@ app/
   dzip_site.py       HTTP 라우팅, 보안 헤더, 출처 검사, 사용량 제한, 카카오 스킬 요청 검증
   dzip_admin.py      관리자 인증 (scrypt, 메모리 토큰 12시간, 실패 제한)
   dzip_library.py    문서 목록·쪽 텍스트 어댑터 (data/active.json → 세대, 없으면 fixtures/)
-  dzip_mock.py       목업 대화 엔진 (서버 쪽 Skill 준비 전까지)
+  dzip_mock.py       목업 대화 엔진 (서버 쪽 Skill 준비 전까지). ‘AI 답변 받기’는 설정한 모델(Qwen)을 실제로 호출
+  dzip_config.py     관리자 런타임 설정 (AI 모델·API 키, AutoRAG, 자동 갱신) → private/runtime.json
+  dzip_llm.py        OpenAI 호환 Chat Completions 호출 (Qwen compatible-mode), 공고문 근거 프롬프트
+  dzip_updater.py    매일 자동 갱신 스케줄러 (update.py refresh/check 실행, 기록은 private/update-log.json)
   dzip-settings.json 채널·봇 정보 (비밀값 없음)
   fixtures/          목업 공고 20건·법령 3건·일부 쪽 텍스트
   site/              index.html, admin.html, assets/, brand/, QR SVG
 ```
+
+### 관리자 콘솔 설정 메뉴
+
+| 메뉴 | 하는 일 |
+|---|---|
+| AI 모델 | 카카오톡·웹 채널별 응답 모델을 Sol / Qwen / 둘 다 비교 / 끄기 중에서 고릅니다. Qwen(대회 제공 `qwen4-max`)의 Base URL·API 키·모델·생각 모드·temperature·최대 토큰을 넣고 ‘연결 확인’으로 짧은 요청 1회를 보내 봅니다. 테스트 채팅에서도 모델을 골라 답을 비교할 수 있어요. |
+| AutoRAG | 검색 방식(하이브리드·BM25·벡터), top-k, 결합 방식(RRF k·CC 가중치), BM25 토크나이저, 리랭커, 프롬프트(fstring), 컨텍스트 쪽 수·글자 수, 생성 temperature·토큰, 평가 지표를 바꿉니다. 저장한 값으로 AutoRAG 0.3 평가 config YAML을 만들어 내려받을 수 있어요. 운영 상담 서버의 색인 검색(worker.mjs)은 색인 지문 때문에 기존 하이브리드 top-14를 그대로 씁니다. |
+| 자동 갱신 | 매일 정한 한국 시각에 `update.py refresh`(또는 `check`)를 최근 N일치로 실행합니다. 데이터 루트·인계 ZIP·공공데이터포털 키·법령 OC를 넣고, 실행 기록과 출력 끝부분을 봅니다. 검증을 통과해야만 세대가 바뀝니다. |
+
+**비밀값은 깃에 올리지 않습니다.** 관리자 비밀번호 해시(`private/admin.json`), 공유용 비밀번호 메모(`private/ADMIN-PASSWORD.txt`), API 키가 든 런타임 설정(`private/runtime.json`)은 모두 `.gitignore`의 `private/` 아래에 있고 권한 600으로 저장합니다. 관리자 API는 키의 끝 4자리만 돌려줍니다. 서버를 새로 옮기면 `dzip_admin.py --set-password`로 비밀번호를 다시 정하고, 관리자 › AI 모델에서 키를 다시 넣습니다.
 
 ### 서버 쪽 엔진과 연결하는 곳
 

@@ -27,7 +27,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from dzip_admin import COOKIE, AdminAuth, cookie_header
+from dzip_config import ConfigError, RuntimeConfig
 from dzip_library import Library
+from dzip_updater import Updater
 
 APP_DIR = Path(__file__).resolve().parent
 SITE_DIR = APP_DIR / "site"
@@ -38,12 +40,15 @@ POLL = "답변 확인"
 RESET = "다른 공고 찾기"
 
 MAX_BODY = 65_536
+ADMIN_POSTS = ("/api/admin/settings/llm", "/api/admin/settings/autorag", "/api/admin/settings/updates",
+               "/api/admin/llm/test", "/api/admin/updates/run")
 STATIC_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
 STATIC_TYPES = {
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".svg": "image/svg+xml",
     ".html": "text/html; charset=utf-8",
+    ".png": "image/png",
 }
 CSP = "; ".join([
     "default-src 'self'",
@@ -131,6 +136,14 @@ class Site:
         self.lib = library or getattr(skill, "lib", None) or Library()
         self.settings = settings if settings is not None else load_settings()
         self.auth = AdminAuth()
+        self.config = RuntimeConfig()
+        self.config.apply_env()
+        self.updater = Updater(self.config, on_done=self._after_update)
+        self._admin_mode: dict[str, str] = {}
+        if hasattr(skill, "mode_for"):
+            skill.mode_for = self.mode_for
+        if hasattr(skill, "config"):
+            skill.config = self.config
         self.started = time.time()
         self.skill_calls = 0
         self.web_messages = 0
@@ -138,9 +151,26 @@ class Site:
         self.poll_limit = Limiter(POLL_PER_MIN, 60)
         self.web_sol_hourly = int(os.environ.get("DZIP_WEB_SOL_HOURLY") or 60)
         self.web_sol_limit = Limiter(self.web_sol_hourly, 3600)
+        self.test_limit = Limiter(5, 60)
         self._overview_cache: tuple[str, dict] | None = None
         self._last_reload = 0.0
         self._lock = threading.Lock()
+
+    # ---- AI 모델 선택 ----
+
+    def mode_for(self, user: str) -> str:
+        ch = channel_of(user)
+        if ch == "admin":
+            return self._admin_mode.get(user) or self.config.channel_mode("web")
+        return self.config.channel_mode(ch)
+
+    def web_ai(self) -> bool:
+        return bool(self.web_sol) or self.config.channel_mode("web") != "off"
+
+    def _after_update(self) -> None:
+        self._last_reload = 0.0
+        self.lib.maybe_reload()
+        self._overview_cache = None
 
     # ---- 데이터 ----
 
@@ -170,11 +200,10 @@ class Site:
             "period": {k: lib.generation.get(k, "") for k in ("start", "end", "fetchedAt")},
             "docs": lib.list(),
             "kakao": self.kakao_info(),
-            "chat": {"aiAnswers": bool(self.web_sol)},
             "baseUrl": self.base_url(),
         }
         self._overview_cache = (gen, data)
-        return data
+        return {**data, "chat": {"aiAnswers": self.web_ai()}}
 
     def dashboard(self) -> dict:
         lib = self.library()
@@ -192,8 +221,9 @@ class Site:
             "server": {
                 "startedAt": datetime.fromtimestamp(self.started).strftime("%Y-%m-%d %H:%M"),
                 "uptimeSeconds": int(time.time() - self.started),
-                "kakaoSol": {"on": bool(getattr(self.skill, "allow_sol", False)), "model": os.environ.get("DZIP_SOL_MODEL") or (self.settings.get("sol") or {}).get("model", "")},
-                "webSol": {"on": bool(self.web_sol), "hourly": self.web_sol_hourly},
+                "kakaoSol": {"on": self.config.channel_mode("kakao") != "off", "model": self._mode_label("kakao")},
+                "webSol": {"on": self.web_ai(), "hourly": self.web_sol_hourly, "model": self._mode_label("web")},
+                "autoUpdate": self.updater.next_run(self.config.get()["updates"]),
                 "skillCalls": self.skill_calls,
                 "webMessages": self.web_messages,
                 "mockSkill": type(self.skill).__name__ == "MockSkill",
@@ -205,6 +235,11 @@ class Site:
                 "centerUrl": k.get("centerUrl", ""),
             },
         }
+
+    def _mode_label(self, channel: str) -> str:
+        cfg = self.config.get()["llm"]["providers"]
+        return {"sol": cfg["sol"]["model"], "qwen": cfg["qwen"]["model"],
+                "compare": f"{cfg['sol']['model']} + {cfg['qwen']['model']} 비교", "off": "사용 안 함"}[self.config.channel_mode(channel)]
 
     def _sessions(self) -> list[dict]:
         fn = getattr(self.skill, "sessions", None)
@@ -248,7 +283,7 @@ class Site:
             if not limiter.allow(ip or "-"):
                 return 429, {"error": "메시지를 너무 자주 보냈어요. 잠시 뒤에 다시 보내 주세요."}
             if _plain(text) == AI:
-                if not self.web_sol:
+                if not self.web_ai():
                     return 200, {"text": "‘AI 답변 받기’는 카카오톡 채널에서 쓸 수 있어요.", "quickReplies": [{"label": RESET, "text": RESET, "extra": None}]}
                 if not self.web_sol_limit.allow("all"):
                     return 200, {"text": "지금은 AI 답변 요청이 많아요. 잠시 뒤에 다시 눌러 주시거나 카카오톡 채널을 이용해 주세요.", "quickReplies": [{"label": RESET, "text": RESET, "extra": None}]}
@@ -260,7 +295,7 @@ class Site:
             print(f"[skill] {type(e).__name__}: {e}", file=sys.stderr)
             return 503, {"error": "답변을 만들지 못했어요. 잠시 뒤에 다시 시도해 주세요."}
         out = to_web(resp)
-        if channel == "web" and not self.web_sol:
+        if channel == "web" and not self.web_ai():
             out["quickReplies"] = [q for q in out["quickReplies"] if _plain(q["label"]) != AI]
         return 200, out
 
@@ -453,6 +488,12 @@ class Handler(BaseHTTPRequestHandler):
                 if cat not in ("notice", "law"):
                     return self.error(400, "category는 notice 또는 law예요.")
                 return self.send_json(200, {"docs": site.library().list(cat)})
+            if path == "/api/admin/settings":
+                return self.send_json(200, site.config.public())
+            if path == "/api/admin/autorag/yaml":
+                return self.send_json(200, {"yaml": site.config.autorag_yaml()})
+            if path == "/api/admin/updates":
+                return self.send_json(200, site.updater.status())
             if path == "/api/admin/conversations":
                 user = (query.get("user") or [""])[0]
                 if user:
@@ -487,7 +528,7 @@ class Handler(BaseHTTPRequestHandler):
             status, data = site.kakao_skill(self.headers, self.rfile.read(length))
             return self.send_json(status, data)
 
-        if path not in ("/api/chat/message", "/api/admin/login", "/api/admin/logout", "/api/admin/chat"):
+        if path not in ("/api/chat/message", "/api/admin/login", "/api/admin/logout", "/api/admin/chat") and path not in ADMIN_POSTS:
             return self.error(404, "찾는 주소가 없어요.")
         data = self.read_json()
         if data is None:
@@ -515,8 +556,39 @@ class Handler(BaseHTTPRequestHandler):
             if not token:
                 return
             user = "admin:" + hashlib.sha256(token.encode()).hexdigest()[:16]
+            model = data.get("model")
+            if model in ("sol", "qwen", "compare", "off"):
+                site._admin_mode[user] = model
+            else:
+                site._admin_mode.pop(user, None)
             status, out = site.chat(user, data.get("text"), data.get("extra"), channel="admin")
             return self.send_json(status, out)
+
+        if path in ADMIN_POSTS:
+            if not self.require_admin():
+                return
+            try:
+                if path == "/api/admin/settings/llm":
+                    site.config.update_llm(data)
+                elif path == "/api/admin/settings/autorag":
+                    site.config.update_autorag(data)
+                elif path == "/api/admin/settings/updates":
+                    site.config.update_updates(data)
+                elif path == "/api/admin/llm/test":
+                    from dzip_llm import LLMError, ping
+                    if not site.test_limit.allow("all"):
+                        return self.error(429, "연결 확인은 1분에 5번까지예요.")
+                    try:
+                        return self.send_json(200, {"ok": True, **ping(site.config.qwen())})
+                    except LLMError as e:
+                        return self.send_json(200, {"ok": False, "error": str(e)})
+                elif path == "/api/admin/updates/run":
+                    ok, message = site.updater.run_now()
+                    return self.send_json(200 if ok else 409, {"ok": ok, "message": message, "error": None if ok else message, **site.updater.status()})
+            except ConfigError as e:
+                return self.error(400, str(e))
+            site._overview_cache = None
+            return self.send_json(200, site.config.public())
 
 
 def default_skill():
@@ -530,6 +602,7 @@ def default_skill():
 
 def serve(port: int, key: str, skill, web_sol: bool = False, host: str = "127.0.0.1") -> None:
     Handler.site = Site(key, skill, web_sol=web_sol)
+    Handler.site.updater.start()
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     lib = Handler.site.lib

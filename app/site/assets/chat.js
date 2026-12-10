@@ -1,5 +1,5 @@
 // 될집 Dzip — 카카오톡 모양 웹 테스트 채팅 위젯
-import { h, api, icon } from './common.js?v=2';
+import { h, api, icon } from './common.js?v=3';
 
 const POLL_LABEL = '답변 확인';
 const POLL_EVERY_MS = 3000;
@@ -71,7 +71,7 @@ export function mountChat(root, { endpoint = '/api/chat/message' } = {}) {
   root.replaceChildren(h('div.kt',
     h('div.kt-top',
       h('span.kt-back', { 'aria-hidden': 'true' }, icon('back', 20)),
-      h('img', { src: '/brand/dzip-mark.svg', alt: '', width: 22, height: 22 }),
+      h('img', { src: '/brand/dzip-mark.png', alt: '', width: 22, height: 22 }),
       h('strong', '될집'),
       h('small', '카카오톡 채널'),
       h('button.kt-reset', { type: 'button', title: '처음부터', 'aria-label': '처음부터', onclick: reset }, icon('refresh', 18))),
@@ -92,7 +92,7 @@ export function mountChat(root, { endpoint = '/api/chat/message' } = {}) {
   function addBot(text) {
     stopTyping();
     log.append(h('div.kt-row.bot',
-      h('span.kt-avatar', h('img', { src: '/brand/dzip-mark.svg', alt: '' })),
+      h('span.kt-avatar', h('img', { src: '/brand/dzip-mark.png', alt: '' })),
       h('div.kt-col',
         h('span.kt-name', '될집'),
         h('div.kt-bubble.bot', render(text)),
@@ -103,7 +103,7 @@ export function mountChat(root, { endpoint = '/api/chat/message' } = {}) {
   function startTyping() {
     if (typing) return;
     typing = h('div.kt-row.bot.kt-typing-row',
-      h('span.kt-avatar', h('img', { src: '/brand/dzip-mark.svg', alt: '' })),
+      h('span.kt-avatar', h('img', { src: '/brand/dzip-mark.png', alt: '' })),
       h('div.kt-col', h('div.kt-bubble.bot.kt-typing', { 'aria-label': '답변 작성 중' }, h('i'), h('i'), h('i'))));
     log.append(typing);
     scroll();

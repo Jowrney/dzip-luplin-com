@@ -74,6 +74,7 @@ class Chat:
     ticket: str = ""
     profile: dict = field(default_factory=dict)
     asking: str | None = None
+    model: str = "sol"
 
 
 # ---------- 숫자·조건 추출 ----------
@@ -150,6 +151,8 @@ class MockSkill:
     def __init__(self, library: Library | None = None, allow_sol: bool = True):
         self.lib = library or Library()
         self.allow_sol = allow_sol
+        self.config = None  # dzip_config.RuntimeConfig — Site가 연결
+        self.mode_for = lambda user: "sol"  # 채널별 AI 모델(sol·qwen·compare·off) — Site가 연결
         self._chats: dict[str, Chat] = {}
         self._lock = threading.Lock()
 
@@ -162,6 +165,7 @@ class MockSkill:
             if chat is None:
                 chat = self._chats[user] = Chat()
             chat.touched = time.time()
+            chat.model = self.mode_for(user)
             text, buttons = self._reply(chat, utterance.strip(), extra or {})
             chat.ticket = secrets.token_hex(4)
             if text and POLL not in buttons:
@@ -455,12 +459,17 @@ class MockSkill:
         return f"📖 원문 근거\n\n{snippet}\n\n출처 · {self._title(chat.selected)} {p['page']}쪽", self._after_answer()
 
     def _start_ai(self, chat: Chat) -> tuple[str, list[str]]:
-        if not self.allow_sol:
-            return "‘AI 답변 받기’는 카카오톡 채널에서 쓸 수 있어요.", [RESET]
+        if not self.allow_sol or chat.model == "off":
+            return "지금은 AI 답변을 쓰지 않도록 설정돼 있어요.", [RESET]
         if not chat.selected:
             return "먼저 공고를 고르거나 공고 이름을 넣어 물어봐 주세요.", [RESET]
         chat.mode = AI
-        chat.job = {"ready": time.time() + AI_DELAY, "done": False}
+        chat.job = {"ready": time.time() + AI_DELAY, "done": False, "model": chat.model, "results": None}
+        if chat.model in ("qwen", "compare") and self._qwen_ready():
+            job, doc_id = chat.job, chat.selected
+            question = chat.question or f"{self._title(doc_id)}의 신청 자격, 접수 일정, 필요 서류를 짧게 정리해 주세요."
+            job["ready"] = float("inf")
+            threading.Thread(target=self._run_llm, args=(job, doc_id, question), daemon=True).start()
         pages = self.lib.pages(chat.selected)
         cited = ", ".join(f"{p['page']}쪽" for p in pages[:3]) or "1쪽"
         return (
@@ -478,6 +487,8 @@ class MockSkill:
         job["done"] = True
         chat.job = None
         title = self._title(chat.selected)
+        if job.get("results") is not None:
+            return self._llm_text(job), [EVIDENCE, RESET]
         if chat.selected == IKSAN_ID:
             body = (
                 "익산한스빌 국민임대주택은 2026년 12월 22일(월)부터 23일(화)까지, 오전 10시부터 오후 4시까지 "
@@ -492,4 +503,40 @@ class MockSkill:
                 "(목업 답변) 서버의 AI 답변(Sol)이 연결되면 실제 공고문 쪽을 인용한 답변이 여기에 보여요.\n\n"
                 f"[1] {title} 공고문"
             )
+        if job.get("model") in ("qwen", "compare"):
+            body += "\n\n(Qwen API 키와 Base URL을 관리자 › AI 모델에서 저장하면 Qwen이 실제로 답해요.)"
         return f"🤖 AI 답변\n\n{body}", [EVIDENCE, RESET]
+
+    # ---- 실제 모델(Qwen) ----
+
+    def _qwen_ready(self) -> bool:
+        q = self.config.qwen() if self.config else {}
+        return bool(q.get("baseUrl") and q.get("apiKey"))
+
+    def _run_llm(self, job: dict, doc_id: str, question: str) -> None:
+        from dzip_llm import LLMError, grounded
+        cfg = self.config.get()
+        results = []
+        if job["model"] == "compare":
+            results.append({"label": "Sol · gpt-6.2-sol", "error": "Sol은 운영 PC의 Hermes·Codex 세션에서만 호출돼요. 이 서버에서는 Qwen 답만 비교합니다."})
+        try:
+            out = grounded(cfg["llm"]["providers"]["qwen"], cfg["autorag"], question, self._title(doc_id), self.lib.pages(doc_id))
+            results.append({"label": f"Qwen · {out['model']}", **out})
+        except LLMError as e:
+            results.append({"label": "Qwen", "error": str(e)})
+        job["results"] = results
+        job["ready"] = 0
+
+    @staticmethod
+    def _llm_text(job: dict) -> str:
+        blocks = []
+        for r in job["results"]:
+            if r.get("error"):
+                blocks.append(f"[{r['label']}]\n답을 받지 못했어요 · {r['error']}")
+                continue
+            meta = f"{r.get('seconds', '-')}초"
+            if r.get("inputTokens") is not None:
+                meta += f" · 입력 {r['inputTokens']:,} · 출력 {r.get('outputTokens') or 0:,} 토큰"
+            cites = "\n".join(r.get("citations") or [])
+            blocks.append(f"[{r['label']}] {meta}\n\n{r['text']}" + (f"\n\n{cites}" if cites else ""))
+        return "🤖 AI 답변\n\n" + "\n\n────────\n\n".join(blocks)
