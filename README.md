@@ -28,19 +28,9 @@
 
 ## 사용 모델과 동의
 
-| 경로 | 모델과 역할 | 실행 조건 |
-|---|---|---|
-| 기본 검색·상담 | 로컬 `Qwen3-Embedding-0.6B`가 하이브리드 검색용 1,024차원 벡터를 만듭니다. 일정·순위·자격 답변은 검색한 원문 표와 규칙에서 조합합니다. | 준비된 키트와 SDK가 있으면 외부 모델 키 없이 로컬 웹에서 시연할 수 있습니다. 카카오 채널은 HTTPS 연결이 필요합니다. |
-| 카카오 AI 답변 | Qwen API의 기본 생성 모델 `qwen4-max`가 AutoRAG에서 찾은 공고문을 읽습니다. | **자세히**를 눌러 전송할 자료를 확인하고 **AI 답변 받기**를 누르면 Qwen에 공고 발췌, 질문 주제와 입력한 신청 조건을 보냅니다. |
-| 웹 심층 상담 | Hermes·Codex의 읽기 전용 `gpt-6.2-sol`(`high`) 세션과 Qwen을 사용할 수 있습니다. | 질문별 전송에 동의한 뒤 Sol, Qwen 또는 두 모델 비교를 선택합니다. |
+**일반 검색과 자격 상담은 로컬에서 처리합니다.** 신청자가 공고를 고르면 AutoRAG가 그 공고의 색인에서 질문에 맞는 근거 페이지를 찾습니다. 하이브리드 검색에는 키트의 로컬 임베딩 모델 `Qwen3-Embedding-0.6B`와 BM25를 사용합니다. 신청 조건을 묻고 일정·자격 기준을 안내하는 데는 외부 모델 키가 필요하지 않습니다.
 
-카카오에서 **원문 근거 보기**를 누르면 로컬에서 확인한 답을 바로 볼 수 있습니다. 모델에 요청한 뒤에는 **분석 상태 확인**을 눌러 결과와 출처를 받습니다. 같은 버튼을 두 번 눌러도 한 건으로 처리합니다.
-
-운영 담당자는 실제 Qwen 답변의 접수기간이 공고 원문과 일치함을 확인했습니다. 당시 비교 버튼을 누른 시점부터 응답을 받기까지 걸린 시간은 단건 측정에서 16.411초였습니다. 앞서 OpenAI API로 시도한 생성 요청은 HTTP 400을 반환했습니다.
-
-카카오에서 한 질문의 Qwen 호출 상한(`maxModelCalls`)은 1~5회이며 기본값은 5입니다. 원문을 더 찾거나 잘못된 인용을 수정할 때도 이 한도 안에서 처리합니다.
-
-심층 답변도 인용한 원문 줄, 순위, 금액을 검증합니다. 수정 요청 후에도 검증에 실패하면 판정을 보류합니다. [모델 호출과 인용 검사](models.py) · [웹 동의 처리](server.py) · [카카오 동의 처리](dialogue.py)
+**카카오 AI 답변은 신청자가 동의할 때 Qwen(`qwen4-max`)에 요청합니다.** **자세히**에서 전송 안내를 읽고 **AI 답변 받기**를 누르면 해당 질문 주제, 필요한 공고 발췌와 입력한 자격 조건만 보냅니다. 돌아온 답변의 인용 문구·순위·금액을 원문과 대조합니다. **분석 상태 확인**에서 결과와 출처를 확인할 수 있습니다. **원문 근거 보기**를 선택하면 로컬에서 확인한 내용을 바로 보여줍니다. [카카오 동의 처리](dialogue.py) · [Qwen 호출과 인용 검사](models.py)
 
 ## AutoRAG 검색과 PDF 근거
 
@@ -88,14 +78,14 @@ try {
 } finally {
     Pop-Location
 }
-.\run.ps1 -DisableSol
+.\run.ps1
 ```
 
 키트 검사에서 `[4/4] PASS`, SDK 검사에서 `PASS · AutoRAGAgent · minsync-hybrid`와 `N005.md`를 확인할 수 있습니다. 자료 세대에는 공고 20건과 PDF 21개가 있고, 검색은 로컬 Qwen3 임베딩의 1,024차원 벡터를 사용합니다. 키트 세부 안내는 기존 키트 폴더의 `START-HERE.md`에 있습니다.
 
 ## 시작과 재시작
 
-같은 PowerShell에서 `.\run.ps1`을 실행하면 서비스 주소가 표시됩니다. 기본 포트 8766이 사용 중이면 빈 포트를 선택합니다. 실제 주소는 출력 또는 `.runtime/listener.json`에서 확인합니다. 서비스 상태는 해당 주소의 `/health`에서 확인할 수 있습니다. 모델 설정을 바꾼 뒤에는 `.\run.ps1 -Restart`를, 로컬 검색 전용으로 재시작할 때는 `.\run.ps1 -Restart -DisableSol`을 실행합니다.
+같은 PowerShell에서 `.\run.ps1`을 실행하면 서비스 주소가 표시됩니다. 기본 포트 8766이 사용 중이면 빈 포트를 선택합니다. 실제 주소는 출력 또는 `.runtime/listener.json`에서 확인합니다. 서비스 상태는 해당 주소의 `/health`에서 확인할 수 있습니다. 같은 서비스의 설정을 다시 읽고 재시작하려면 `.\run.ps1 -Restart`를 실행합니다.
 
 서버가 출력한 주소로 상태를 확인합니다. 키트의 시연 세대라면 `status`는 `ok`, `notices`는 20입니다.
 
@@ -107,26 +97,14 @@ Invoke-RestMethod "$base/health" | Select-Object status, generation, notices
 
 ## 모델과 카카오 설정
 
-| 기능 | 설정 이름 | 사용하는 시점 |
+| 기능 | 환경 변수 | 용도 |
 |---|---|---|
-| 웹 Sol 심층 상담 | `HERMES_AGENT_ROOT`, `DZIP_ENABLE_SOL` | Hermes와 Codex가 설치되고 ChatGPT에 로그인한 Windows 계정으로 실행합니다. 읽기 전용 임시 세션에서 `gpt-6.2-sol`을 `high`로 호출합니다. |
-| 별도 심층 API의 OpenAI 모드 | `OPENAI_API_KEY`, `DZIP_OPENAI_MODEL`, `DZIP_OPENAI_REASONING_EFFORT` | `/api/deep`에서 OpenAI를 명시할 때 사용하는 설정입니다. 카카오 AI 답변에는 Qwen 키를 설정합니다. |
-| Qwen 단독 또는 비교 | `QWEN_API_KEY`, `DZIP_QWEN_ENDPOINT` 또는 `DZIP_QWEN_BASE_URL`, `DZIP_QWEN_MODEL`, `DZIP_QWEN_THINKING` | 운영자가 지정한 호환 API와 허용 모델을 사용합니다. 기본 비교 모델은 `qwen4-max`입니다. HTTPS 전체 주소는 `/chat/completions`까지 포함합니다. 기본 주소만 지정하면 이 경로를 덧붙입니다. |
-| 카카오 스킬 | `DZIP_SKILL_KEY`, `DZIP_BOT_ID` | 챗봇의 스킬 헤더 `X-Dzip-Skill-Key`와 대상 봇 ID로 요청을 인증합니다. 로컬 URL은 노트북용이며 채널 연결에는 외부 HTTPS 주소가 필요합니다. |
-| 선택 수집 | `DZIP_DATA_GO_KR_KEY`, `DZIP_LAW_OC` | 관리자가 별도로 LH·마이홈·법령 데이터를 갱신할 때 사용합니다. |
-| 자료와 상태 | `DZIP_KIT`, `DZIP_DATA_ROOT`, `AUTORAG_CHECKOUT`, `DZIP_STATE`, `DZIP_PORT` | 별도 데이터 세대, SDK 설치, 세션 DB 또는 수신 포트를 지정할 때 사용합니다. |
+| Qwen 답변 | `QWEN_API_KEY`, `DZIP_QWEN_ENDPOINT` 또는 `DZIP_QWEN_BASE_URL`, `DZIP_QWEN_MODEL`, `DZIP_QWEN_THINKING` | 운영 환경에서 Qwen 연결과 응답 생성을 설정합니다. |
+| 카카오 스킬 | `DZIP_SKILL_KEY`, `DZIP_BOT_ID` | 대상 봇과 스킬 요청을 인증합니다. 채널 연결에는 HTTPS 주소가 필요합니다. |
+| 선택 수집 | `DZIP_DATA_GO_KR_KEY`, `DZIP_LAW_OC` | 관리자가 공고·법령 자료를 갱신할 때 사용합니다. |
+| 자료와 상태 | `DZIP_KIT`, `DZIP_DATA_ROOT`, `AUTORAG_CHECKOUT`, `DZIP_STATE`, `DZIP_PORT` | 기존 키트, 자료 세대, 고정 SDK, 상담 상태와 수신 포트를 지정합니다. |
 
-Windows 자격 증명 관리자에 저장할 때 아래 명령을 **각 서비스가 실제로 필요한 경우에만** 사용하세요. 값은 실행 후 숨김 입력창에 입력합니다. 환경 변수로 주입한 값이 우선합니다. 웹 심층 상담에서 비교를 선택하면 해당 공고 발췌, 상담 주제, 필요한 조건이 각 모델로 전송됩니다.
-
-```powershell
-python -B -X utf8 credentials.py Qwen
-python -B -X utf8 credentials.py QwenEndpoint
-python -B -X utf8 credentials.py SkillKey
-python -B -X utf8 credentials.py PublicDataPortal
-python -B -X utf8 credentials.py LawOpen
-```
-
-예약 작업에서 별도로 보호한 제공자 키를 읽을 때는 서비스 계정에 `DZIP_PROVIDER_KEYS_DIR`를 설정합니다. 이 디렉터리를 지정하면 환경 변수에 없는 제공자 키는 그 안의 Windows DPAPI 파일에서 읽습니다. Qwen 주소는 환경 변수 또는 위의 `QwenEndpoint` 숨김 입력으로 설정합니다. [키 조회 순서](credentials.py)
+운영자는 서비스 실행 계정에서 필요한 설정을 관리합니다. [자격 증명 읽기](credentials.py)
 
 ## 3분 시연
 
@@ -138,7 +116,7 @@ python -B -X utf8 credentials.py LawOpen
 | 0:40~1:10 | 같은 공고에 온라인 서류제출은 언제예요? → 3순위는 누구 소득을 봐요? | 12월 21일 10시~23일 16시는 5쪽, 본인의 월평균소득 4,576,036원 이하는 3쪽입니다. |
 | 1:10~1:50 | 새 카카오 상담에서 36세 미혼 서울 거주 연봉 5000, 지역 관계없이 추천 → 서울 청년 공고 선택 → 무주택이에요 → 모름 | 입력한 조건을 유지합니다. 복지 자격을 모른다고 답하면 본인과 심사 대상 부모의 인원을 묻습니다. |
 | 1:50~2:25 | 하남풍산3단지 국민임대 → 접수 일정과 후순위 조건은? | 12쪽에서 1순위·후순위 접수 날짜, 초과 시 중단 조건과 해당 마감일 17시 이후 공지를 대조합니다. |
-| 2:25~3:00 | 아래 검수 결과의 실모델 비교표를 엽니다. 현장 동의가 있으면 웹에서 심층 답변을 요청할 수 있습니다. | 같은 가상 질문에 두 모델이 확인필요로 답한 이유, 실제 원문 쪽, 토큰 수와 모델 응답 시간을 비교합니다. |
+| 2:25~3:00 | 카카오에서 **자세히**를 누르고 **원문 근거 보기**를 엽니다. AI 답변을 원하면 전송 안내를 읽고 **AI 답변 받기**를 누릅니다. | 선택한 공고의 원문 쪽을 확인합니다. Qwen 답변을 요청했다면 **분석 상태 확인**에서 결과의 인용과 원문을 대조합니다. |
 
 ## 인수 테스트와 소스
 
@@ -172,15 +150,15 @@ python -B -X utf8 acceptance.py --report-dir (Join-Path $env:TEMP 'dzip-acceptan
 | [corpus.py](corpus.py), [engine.py](engine.py) | 공고·법령판, 무결성 검증, 표·근거·질문 연결 |
 | [decision.py](decision.py) | 일반매각 개인 신청자격의 독립적인 조건·출처 검증 |
 | [profile.py](profile.py), [dialogue.py](dialogue.py) | 명시된 조건, 공고 선택, 카카오 티켓과 SQLite 만료 |
-| [models.py](models.py), [credentials.py](credentials.py) | 모델별 동의·호출, 인용 검증, 자격 증명 읽기 |
+| [models.py](models.py), [credentials.py](credentials.py) | Qwen 호출, 답변 인용 검증, 자격 증명 읽기 |
 
 ## 공개 사이트 · 관리자 콘솔 (`app/`)
 
-Python 표준 라이브러리만 쓰는 서버 하나가 공개 사이트(`/`), 웹 채팅 API, 관리자 콘솔(`/admin`), 카카오 스킬(`/kakao/skill`)을 같은 포트에서 처리합니다. 화면은 빌드 도구 없는 정적 HTML·CSS·ES 모듈입니다.
+공개 게이트웨이는 홈페이지(`/`), 관리자 콘솔(`/admin`), 웹 채팅을 사이트로 전달합니다. 상담 화면(`/consult`), 원문 PDF와 카카오 스킬(`/kakao/skill`)은 상담 엔진이 처리합니다. 화면은 빌드 도구 없는 정적 HTML·CSS·ES 모듈입니다.
 
 ```bash
 python3 -B -X utf8 app/dzip_admin.py --set-password      # 관리자 비밀번호 (private/admin.json, git 제외)
-python3 -B -X utf8 app/dzip_site.py --port 8790 --web-sol # http://127.0.0.1:8790 (상담 서버 8766과 별도)
+python3 -B -X utf8 app/dzip_site.py --port 8790 # http://127.0.0.1:8790 (상담 서버 8766과 별도)
 ```
 
 ```
@@ -188,9 +166,9 @@ app/
   dzip_site.py       HTTP 라우팅, 보안 헤더, 출처 검사, 사용량 제한, 카카오 스킬 요청 검증
   dzip_admin.py      관리자 인증 (scrypt, 메모리 토큰 12시간, 실패 제한)
   dzip_library.py    문서 목록·쪽 텍스트 어댑터 (data/active.json → 세대, 없으면 fixtures/)
-  dzip_mock.py       목업 대화 엔진 (서버 쪽 Skill 준비 전까지). ‘AI 답변 받기’는 설정한 모델(Qwen)을 실제로 호출
+  dzip_mock.py       로컬 시연용 대화 응답
   dzip_config.py     관리자 런타임 설정 (AI 모델·API 키, AutoRAG, 자동 갱신) → private/runtime.json
-  dzip_llm.py        OpenAI 호환 Chat Completions 호출 (Qwen compatible-mode), 공고문 근거 프롬프트
+  dzip_llm.py        사이트의 Qwen 호출과 공고문 근거 프롬프트
   dzip_updater.py    매일 자동 갱신 스케줄러 (update.py refresh/check 실행, 기록은 private/update-log.json)
   dzip-settings.json 채널·봇 정보 (비밀값 없음)
   fixtures/          목업 공고 20건·법령 3건·일부 쪽 텍스트
@@ -203,63 +181,23 @@ app/
 
 | 메뉴 | 하는 일 |
 |---|---|
-| AI 모델 | 카카오톡·웹 채널별 응답 모델을 Sol / Qwen / 둘 다 비교 / 끄기 중에서 고릅니다. Qwen(대회 제공 `qwen4-max`)의 Base URL·API 키·모델·생각 모드·temperature·최대 토큰을 넣고 ‘연결 확인’으로 짧은 요청 1회를 보내 봅니다. 테스트 채팅에서도 모델을 골라 답을 비교할 수 있어요. |
+| AI 모델 | 관리자 화면에서 Qwen 연결 상태를 확인합니다. |
 | AutoRAG | 검색 방식(하이브리드·BM25·벡터), top-k, 결합 방식(RRF k·CC 가중치), BM25 토크나이저, 리랭커, 프롬프트(fstring), 컨텍스트 쪽 수·글자 수, 생성 temperature·토큰, 평가 지표를 바꿉니다. 저장한 값으로 AutoRAG 0.3 평가 config YAML을 만들어 내려받을 수 있어요. 운영 상담 서버의 색인 검색(worker.mjs)은 색인 지문 때문에 기존 하이브리드 top-14를 그대로 씁니다. |
 | 자동 갱신 | 매일 정한 한국 시각에 `update.py refresh`(또는 `check`)를 최근 N일치로 실행합니다. 데이터 루트·인계 ZIP·공공데이터포털 키·법령 OC를 넣고, 실행 기록과 출력 끝부분을 봅니다. 검증을 통과해야만 세대가 바뀝니다. |
 
-**비밀값은 깃에 올리지 않습니다.** 관리자 비밀번호 해시(`private/admin.json`), 공유용 비밀번호 메모(`private/ADMIN-PASSWORD.txt`), API 키가 든 런타임 설정(`private/runtime.json`)은 모두 `.gitignore`의 `private/` 아래에 있고 권한 600으로 저장합니다. 관리자 API는 키의 끝 4자리만 돌려줍니다. 서버를 새로 옮기면 `dzip_admin.py --set-password`로 비밀번호를 다시 정하고, 관리자 › AI 모델에서 키를 다시 넣습니다.
+관리자 인증 정보와 서비스 설정은 릴리스 밖 `private/`에서 관리합니다. [운영과 복구](ops/운영-배포.md)
 
 ### 서버 쪽 엔진과 연결하는 곳
 
-- **대화 엔진**: `app/dzip_kakao.py`에 `Skill(allow_sol=True)`가 생기면 `dzip_site.default_skill()`이 목업 대신 자동으로 씁니다. 필요한 메서드는 다음과 같습니다.
-  - `turn(user, utterance, extra) -> 카카오 스킬 응답 dict`
-  - (선택) 관리자 ‘현재 대화’ 화면용: `sessions() -> [{user, title, busy, pages, ageSeconds}]`, `session(user) -> {selected, question, replies[]}`
-- **색인 데이터**: `DZIP_DATA_ROOT`(기본 `data/`)에 `active.json`과 `g/<세대>/notices.json`이 생기면 실제 세대를 읽습니다. 쪽 텍스트(`pages/<id>/physical.json`), 쪽 수(`receipts/<id>-pages.json`), 법령(`law/versions.json`)은 형식을 너그럽게 읽게 해 두었으니, 실제 형식이 다르면 `dzip_library.py`의 `_from_generation`, `pages`, `_laws`만 맞추면 됩니다.
-- 목업으로 도는 동안 관리자 상단 배지는 주황색 ‘목업 데이터’로 표시됩니다.
+웹 채팅의 질문은 사이트의 중계기가 루프백 엔진의 카카오 스킬로 전달합니다. 문서 뷰어는 설정된 자료 루트의 활성 세대에서 공고문과 법령을 읽습니다. [웹 채팅 중계](app/dzip_relay.py) · [문서 목록과 쪽 텍스트](app/dzip_library.py) · [공개 경로 연결](ops/public_gateway.py)
 
 ## AutoRAG 평가 환경 (uv)
 
-[AutoRAG](https://github.com/Marker-Inc-Korea/AutoRAG) 0.3.x 파이프라인 최적화 실험용입니다. Python 3.12와 [uv](https://docs.astral.sh/uv/)를 씁니다. 위 상담 서버(Python 3.11, Node.js SDK)와는 따로 동작합니다.
+저장소의 [평가 설정](config/default.yaml)은 Python 3.12용 AutoRAG 0.3.x 실험 환경에 속합니다. 운영 상담의 검색 호출은 Node.js SDK를 사용하는 [워커](worker.mjs)에 있으며, [기존 키트 연결과 실행](#기존-키트-연결과-실행)에서 고정 SDK와 검색 결과를 확인할 수 있습니다.
 
-### 시작하기
-
-```bash
-uv sync                 # .venv 생성 + 의존성 설치 (Python 3.12 자동 사용)
-cp .env.example .env    # OPENAI_API_KEY 입력
-```
-
-### 폴더 구조
-
-```
-config/default.yaml   AutoRAG 파이프라인 설정 (BM25 ko_kiwi + Chroma + Hybrid, gpt-4o-mini)
-data/raw/             원본 문서 (PDF 등)
-data/parsed/          파싱 결과 parquet
-data/corpus/          corpus.parquet (청킹 결과)
-data/qa/              qa.parquet (평가용 QA)
-notebooks/            실험용 노트북
-projects/             AutoRAG trial 결과 (git 제외)
-```
-
-`data/` 안의 파일과 `projects/`, `resources/`, `.env`는 git에 올라가지 않습니다.
-
-### 파이프라인 최적화 실행
+기존 평가 결과를 열 때는 저장소 루트에서 다음 명령을 실행합니다. 평가용 질문·원문은 각각 `data/qa/`와 `data/corpus/`를, 저장한 trial 결과는 `projects/`를 사용합니다.
 
 ```bash
-uv run autorag evaluate \
-  --config config/default.yaml \
-  --qa_data_path data/qa/qa.parquet \
-  --corpus_data_path data/corpus/corpus.parquet \
-  --project_dir projects
-```
-
-결과 확인:
-
-```bash
+uv sync
 uv run autorag dashboard --trial_dir projects/0
 ```
-
-### 선택 의존성
-
-- PDF 등 문서 파싱: `uv add "autorag[parse]"` (용량 큼)
-- GPU 리랭커 등: `uv add "autorag[gpu]"`
-- `ko_kkma`, `ko_okt` 토크나이저(konlpy)는 Java(JDK)가 필요합니다. 기본 설정은 Java가 필요 없는 `ko_kiwi`를 사용합니다.
