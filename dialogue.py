@@ -8,7 +8,9 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 
+import kakao_callback
 from corpus import active
 from engine import catalog, consult, eligibility_brief, intent
 from followups import (CHOICES, MONEY, SCOPED, UNKNOWN, car_scope_mismatch, consume, corrected_monthly_income,
@@ -30,6 +32,7 @@ class Sessions:
         self.jobs={}
         self.jobs_lock=threading.Lock()
         self.pool=ThreadPoolExecutor(max_workers=2)
+        self.callback_counts={"accepted":0,"delivered":0,"failed":0,"superseded":0}
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY,v BLOB NOT NULL)")
@@ -38,8 +41,10 @@ class Sessions:
             db.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY,expires REAL NOT NULL, data TEXT NOT NULL)")
         self.purge()
 
+    @contextmanager
     def connect(self):
-        return sqlite3.connect(self.db,timeout=10)
+        with closing(sqlite3.connect(self.db,timeout=10)) as db, db:
+            yield db
 
     def purge(self):
         t=time.time()
@@ -84,11 +89,53 @@ class Sessions:
                 self.jobs[key]=(future,time.time()+TTL)
         return key
 
+    def count_callback(self, outcome):
+        with self.jobs_lock:
+            self.callback_counts[outcome] += 1
+
+    def register_callback(self, key, url, ready, deadline):
+        with self.jobs_lock:
+            future = self.jobs[key][0]
+        def when_done(_future):
+            # A fast result can finish before the HTTP handler has flushed its acknowledgement.
+            threading.Thread(target=self.deliver, args=(key, url, ready, deadline), daemon=True).start()
+        future.add_done_callback(when_done)
+
+    def deliver(self, key, url, ready, deadline):
+        uid, notice, generation, job = key
+        acknowledged = ready.wait(max(0, min(5, deadline - time.monotonic())))
+        with self.lock(uid):
+            current = self.get(uid)
+            if (current.get("id"),current.get("gen"),current.get("job"),current.get("callbackState")) != (notice,generation,job,"pending"):
+                self.count_callback("superseded")
+                return
+            sent = False
+            try:
+                if acknowledged and time.monotonic() < deadline:
+                    sent = kakao_callback.send_callback(url, model_status(self, uid, current), deadline)
+            finally:
+                current["callbackState"] = "delivered" if sent else "failed"
+                self.count_callback(current["callbackState"])
+                self.save(uid,current)
+
 def button(label,**extra):
     return dict(action="message",label=label,messageText=label,extra=extra)
 
 def reply(text,buttons=()):
-    return {"version":"2.0","template":{"outputs":[{"simpleText":{"text":text[:1000]}}],"quickReplies":list(buttons)[:10]}}
+    parts = [text] if isinstance(text,str) else list(text)
+    buttons = list(buttons)[:10]
+    ai = next((b for b in buttons if b.get("extra",{}).get("aiMenu") or
+               b.get("label")=="AI 답변 받기" and b.get("extra",{}).get("provider")=="qwen"),None)
+    if ai and len(parts)<3 and not any("Qwen에" in line for line in parts):
+        if ai["extra"].get("aiMenu") and not ai["extra"].get("confirm"):
+            note = "AI 답변 받기를 누르면 분석할 공고를 고를 수 있어요. 공고 분석을 선택하면"
+        elif ai["extra"].get("aiMenu"):
+            note = "아래에서 원하는 공고의 분석 버튼을 누르면"
+        else:
+            note = "AI 답변 받기를 누르면"
+        parts.append("🤖 "+note+" 공고문 발췌, 질문 주제와 입력한 신청 조건을 Qwen에 보내 맞춤 안내를 받아요.")
+    outputs = [{"simpleText":{"text":line[:1000]}} for line in parts[:3] if line]
+    return {"version":"2.0","template":{"outputs":outputs,"quickReplies":buttons}}
 
 def citations(sources,title=""):
     grouped={}
@@ -97,13 +144,14 @@ def citations(sources,title=""):
         m=re.fullmatch(r"(.*?) (\d+)쪽",label)
         pages=grouped.setdefault(m[1] if m else label,[])
         if m: pages.append(int(m[2]))
-    return "\n".join("출처 · "+name+(" "+"·".join(map(str,sorted(set(pages))))+"쪽" if pages else "")
+    return "\n".join("📄 출처 · "+name+(" "+"·".join(map(str,sorted(set(pages))))+"쪽" if pages else "")
                      for name,pages in grouped.items())
 
 def render(a,title="",limit=1000):
     body=a["text"]
     if a.get("decision") in ("가능","불가"): body=a["decision"]+" · "+body
-    footer="\n\n".join(filter(None,(citations(a.get("sources",[]),title),a.get("followUp"))))
+    follow = a.get("followUp")
+    footer="\n\n".join(filter(None,(citations(a.get("sources",[]),title),"💬 "+follow if follow else None)))
     if not footer: return body[:limit]
     budget=max(0,limit-2-len(footer))
     if len(body)>budget: body=body[:max(0,budget-1)].rstrip()+"…"
@@ -122,6 +170,8 @@ def current_buttons(s):
     buttons=[button(label,ticket=s["ticket"]) for label in s.get("choices",[]) if s.get("ticket")]
     if not s.get("follow") and s.get("assessment",{}).get("deferredFields"):
         buttons.append(button("미확인 항목 다시 보기"))
+    if s.get("offerProvider") == "qwen" and s.get("offer") and s.get("providerTicket"):
+        buttons.append(qwen_button(s))
     return buttons+[button("자세히"),button("다른 공고 찾기"),button("새 상담 시작")]
 
 def remember(s,question,answer,brief=False,source_title=""):
@@ -131,12 +181,36 @@ def remember(s,question,answer,brief=False,source_title=""):
     # Keep only the current button's verified local answer within the session TTL.
     # Re-running a privacy-minimized model topic can land on a different PDF page.
     evidence=render({**answer,"followUp":None},source_title)
-    s.update(question=public_question(question),brief=brief,job=None,offer=None,
+    s.update(question=public_question(question),brief=brief,
              evidence=evidence[:1000],evidenceFor=s["id"])
+    renew_qwen_offer(s)
     return question_buttons(s,answer)
 
 def saved_profile(s):
     return {**s["profile"],**s.get("assessment",{})}
+
+
+def advice_cards(advice, title):
+    def bullets(lines):
+        return "\n\n".join("• "+line.strip() for line in lines if isinstance(line,str) and line.strip())
+    analysis = "🏠 "+advice.get("notice",title)+"\n\n🔎 내 조건으로 살펴본 결과\n"+bullets(advice["analysis"])
+    actions = "📌 지금 할 일\n"+"\n\n".join(
+        f"{i}. {line}" for i,line in enumerate(advice["actions"],1))
+    if advice.get("followUp"):
+        actions += "\n\n💬 "+advice["followUp"]
+    grouped = {}
+    for source in advice["evidence"]:
+        label = source.get("label","").removeprefix(title+" ")
+        excerpt = " ".join(source.get("text","").split()).strip("•· ")
+        if label and excerpt and label not in grouped:
+            grouped[label] = excerpt
+    proof = []
+    for label,excerpt in grouped.items():
+        if len(excerpt)>83:
+            excerpt=excerpt[:80].rsplit(" ",1)[0]+"…"
+        proof.append(label+" · "+excerpt)
+    evidence = "📄 공고문 근거\n"+bullets(proof[:6])
+    return [analysis,actions,evidence]
 
 
 def model_status(store, uid, s):
@@ -148,6 +222,8 @@ def model_status(store, uid, s):
     if not job:
         return reply("이 분석의 조회 시간이 지났어요. ‘자세히’에서 새로 요청할 수 있어요.", back)
     if not job[0].done():
+        if s.get("callbackState")=="pending":
+            return reply("🔎 Qwen이 입력하신 조건과 공고문을 대조하고 있어요. 이 채팅으로 결과를 보내드릴게요.", [back[0]])
         return reply("공고문을 읽고 답변과 출처를 확인하고 있어요. 잠시 뒤 ‘분석 상태 확인’을 눌러 주세요.",
                      [button("분석 상태 확인", deep=s["offer"]), back[0]])
     try:
@@ -158,6 +234,14 @@ def model_status(store, uid, s):
     sections = []
     for result in results:
         provider = PROVIDERS.get(result.get("provider"), "AI")
+        advice=result.get("advice")
+        if advice and advice.get("analysis") and advice.get("actions") and advice.get("evidence"):
+            cards=advice_cards(advice,title)
+            if result.get("adviceMode")=="verified-topic-evidence":
+                cards[0]="🏠 "+title+"\n\n🔎 Qwen이 찾은 답변\n"+render({**result,"followUp":None},title,650)
+            elif result.get("adviceMode")=="verified-quote-with-local-guidance":
+                cards[0]+="\n\nQwen이 인용한 원문과 입력하신 조건을 대조한 결과예요."
+            return reply(cards,back)
         if result.get("text"):
             model = result.get("model")
             detail = f" · {model}" if model and model.casefold() != provider.casefold() else ""
@@ -176,13 +260,21 @@ def model_status(store, uid, s):
     return reply("\n\n".join(sections), back)
 
 
-def qwen_offer(s):
+def renew_qwen_offer(s):
     s.update(offer=token(), providerTicket=token(), offerProvider="qwen", job=None, jobMode=None)
+    s.pop("listAnalysisIndex", None)
     s.setdefault("question", "이 공고의 신청 자격과 예외를 확인해 주세요.")
+
+
+def qwen_button(s):
+    return button("AI 답변 받기", deep=s["offer"], provider="qwen", confirm=s["providerTicket"])
+
+
+def qwen_offer(s):
+    renew_qwen_offer(s)
     return reply("‘AI 답변 받기’를 누르면 Qwen에 공고문 발췌, 질문 주제, 입력한 신청 조건(나이·소득·자산 등)을 보내 답변을 받아요. "
                  "‘원문 근거 보기’를 누르면 지금 확인한 공고문을 바로 볼 수 있어요.",
-                 [button("AI 답변 받기", deep=s["offer"], provider="qwen", confirm=s["providerTicket"]),
-                  button("원문 근거 보기", deep=s["offer"])])
+                 [qwen_button(s), button("원문 근거 보기", deep=s["offer"])])
 
 
 def deep_reply(store, uid, s, q, extra, clock):
@@ -212,7 +304,7 @@ def deep_reply(store, uid, s, q, extra, clock):
         if reason := available("qwen"):
             return reply(reason + "\n\n공고문에서 확인한 내용\n" + s.get("evidence", ""),
                          [original, button("자세히")])
-        s.update(job=token(), jobMode="qwen", maxModelCalls=limit)
+        s.update(job=token(), jobMode="qwen", maxModelCalls=limit, callbackState=None)
         store.start(uid, dict(s, profile=saved_profile(s)), clock)
     return model_status(store, uid, s)
 
@@ -223,7 +315,7 @@ def condition_lines(text):
 def clarify_amount(s, field, amounts):
     won, ten_thousand_won = amounts
     choices = (f"{won:,}만 원", f"{won:,}원", "모르겠어요")
-    s.update(job=None, offer=None)
+    renew_qwen_offer(s)
     buttons = question_buttons(s, {"nextField": field, "followUp": s["follow"], "choices": choices})
     return reply(f"{FIELDS[field]}으로 입력하신 ‘{won:,}’의 단위를 확인할게요.\n\n"
                  f"{choices[0]}({ten_thousand_won:,}원)인가요, {choices[1]}인가요?", buttons)
@@ -258,13 +350,16 @@ def eligibility_reply(s,clock,facts):
         known=summary(facts)
         if known: update.append(f"말씀하신 조건 · {known}")
     title=active().notices[s["id"]]["title"]
-    text="\n\n".join(filter(None,("\n".join(update),a.get("followUp"),citations(a["sources"],title))))
+    lines = ("📋 확인한 조건\n" if len(update)>1 else "") + "\n".join(
+        ("• " if len(update)>1 else "🔎 ")+line for line in update)
+    follow=a.get("followUp")
+    text="\n\n".join(filter(None,(lines,"💬 "+follow if follow else None,citations(a["sources"],title))))
     rank=s.get("assessment",{}).get("rank")
     topic=(f"{rank}순위 " if rank else "")+"신청 자격을 확인해 주세요."
     return reply(text,remember(s,topic,a,brief=True,source_title=active().notices[s["id"]]["title"]))
 
 def welcome():
-    return reply("안녕하세요, 될집이에요. 희망 지역과 만 나이를 ‘37세 서울’처럼 적어 주세요. 공고명을 바로 보내셔도 돼요.\n\n공고를 고르면 접수 일정과 신청 자격을 원문과 함께 확인해 드릴게요.",[button("서울 청년 매입임대")])
+    return reply("안녕하세요, 될집이에요. 희망 지역과 만 나이를 ‘37세 서울’처럼 적어 주세요. 공고명을 바로 보내셔도 돼요.\n\n공고를 고르면 접수 일정과 신청 자격을 원문과 함께 확인해 드릴게요.")
 
 def menus(s,clock,q,recommend,lead=""):
     p=s["profile"]
@@ -276,37 +371,66 @@ def menus(s,clock,q,recommend,lead=""):
     choices=data["results"][:3]
     s.update(menu=token(),ids=[v["id"] for v in choices],id=None,ticket=None,last=None,lastChoice=None,pending=None,job=None,
              follow=None,pendingField=None,assessment={},shownConditions=[],offer=None)
+    s.pop("listAnalysisTickets", None)
     if not choices: return reply(lead+"수집된 자료에서 이 조건에 맞는 공고를 찾지 못했습니다. 지역이나 주택 유형을 바꿔 보세요.",[button("다른 공고 찾기")])
     nums=["1️⃣","2️⃣","3️⃣"]
     return reply(lead+"\n\n".join(f"{nums[i]} {n['title']}\n{n['status']} · {n['region']}" for i,n in enumerate(choices)),
-                 [button(f"{i}번 공고",choiceMenu=s["menu"]) for i in range(1,len(choices)+1)])
+                 [button(f"{i}번 공고",choiceMenu=s["menu"]) for i in range(1,len(choices)+1)]
+                 + [button("AI 답변 받기", aiMenu=s["menu"])])
+
+
+def list_ai_reply(store, uid, s, q, extra, clock):
+    menu = extra.get("aiMenu")
+    index_match = re.fullmatch(r"([1-3])번 공고 분석", q)
+    stale = "이전 목록의 버튼이에요. 현재 목록에서 공고를 다시 선택해 주세요."
+    if not menu:
+        return reply(stale, [button("다른 공고 찾기")])
+    if q == "AI 답변 받기" and menu == s.get("menu") and s.get("ids"):
+        if not s.get("listAnalysisTickets"):
+            s["listAnalysisTickets"] = [token() for _ in s["ids"]]
+        rows = [button(f"{i}번 공고 분석", aiMenu=menu, deep=menu, provider="qwen", confirm=ticket)
+                for i, ticket in enumerate(s["listAnalysisTickets"], 1)]
+        titles = [f"{i}번 · {active().notices[nid]['title']}" for i, nid in enumerate(s["ids"], 1)]
+        return reply("어느 공고를 분석할까요?\n\n" + "\n".join(titles), rows)
+    if not index_match or extra.get("provider") != "qwen" or extra.get("deep") != menu or not extra.get("confirm"):
+        return reply(stale, [button("다른 공고 찾기")])
+    index = int(index_match[1])
+    tickets = s.get("listAnalysisTickets", [])
+    if menu == s.get("menu") and index <= len(tickets) and extra["confirm"] == tickets[index-1]:
+        select(s, index, clock)
+        s.update(offer=menu, providerTicket=extra["confirm"], listAnalysisIndex=index)
+    if (menu == s.get("offer") and s.get("listAnalysisIndex") == index
+            and extra["confirm"] == s.get("providerTicket")):
+        return deep_reply(store, uid, s, "AI 답변 받기", extra, clock)
+    return reply(stale, [button("다른 공고 찾기")])
 
 def select(s,index,clock):
     c=active()
     n=c.notices[s["ids"][index-1]]
     s.update(id=n["id"],menu=None,ticket=None,last=None,lastChoice=None,job=None,follow=None,pendingField=None,
              assessment=s.pop("prefill",{}),offer=None)
-    for key in ("question","evidence"):
+    for key in ("question","evidence","listAnalysisTickets"):
         s.pop(key,None)
     p=s["profile"]
     card=c.describe(n,clock)
     a,_=consult(n["id"],"청약 신청 접수 일정과 방법",p,clock,interactive=True)
     rows=[r.strip() for r in a["text"].splitlines() if " · " in r and re.search(r"\d+\s*(?:월|시)|\d+:\d+",r)]
     dates="\n".join(rows) if rows else a["text"].splitlines()[0]
-    heading=f"{index}번 공고를 선택하셨어요.\n{n['title']}"
+    heading=f"🏠 {index}번 공고를 선택하셨어요.\n{n['title']}"
     schedule="📅 "+card["status"]+" · "+re.sub(r"[^\S\n]+"," ",dates)
     if a["sources"]: schedule+="\n"+citations(a["sources"],n["title"])
     original=s.pop("original",None)
     topic=original or "이 공고의 신청 자격과 순위 요건을 확인해 주세요."
     res=consult(n["id"],original,saved_profile(s),clock,interactive=True)[0] if original else eligibility_brief(n["id"],saved_profile(s),clock)
     sections=[heading,schedule]
-    if p: sections.append("내 조건 · "+summary(p))
+    if p: sections.append("📋 내 조건 · "+summary(p))
     sections.append(render(res,n["title"]))
     s["shownConditions"]=list(condition_lines(res["text"])) if not original else []
     return reply("\n\n".join(sections),remember(s,topic,res,brief=not original,source_title=n["title"]))
 
-def skill(store,bot,obj,clock):
+def skill(store,bot,obj,clock,callback_ready=None):
     u=obj["userRequest"]
+    deadline=time.monotonic()+kakao_callback.CALLBACK_TTL
     user=u["user"]["id"]
     if not isinstance(user,str) or not 1<=len(user)<=512: raise ValueError()
     raw=u.get("utterance")
@@ -321,12 +445,30 @@ def skill(store,bot,obj,clock):
             store.reset(uid)
             return welcome()
         s=store.get(uid)
+        previous_job=s.get("job")
         answer=respond(store,uid,s,q,extra,clock)
+        new_job=s.get("job") and s["job"]!=previous_job
+        if new_job:
+            s.pop("callbackState",None)
+        if new_job and callback_ready is not None and kakao_callback.valid_callback_url(u.get("callbackUrl")):
+            key=(uid,s["id"],s["gen"],s["job"])
+            with store.jobs_lock:
+                completed=store.jobs[key][0].done()
+            if completed:
+                answer=model_status(store,uid,s)
+            else:
+                s["callbackState"]="pending"
+                store.save(uid,s)
+                store.count_callback("accepted")
+                store.register_callback(key,u["callbackUrl"],callback_ready,deadline)
+                return {"version":"2.0","useCallback":True,"data":{"text":"🔎 입력하신 조건과 공고를 대조하고 있어요. 결과가 준비되면 이 채팅으로 보내드릴게요."}}
         store.save(uid,s)
         return answer
 
 def respond(store,uid,s,q,extra,clock):
     p=s["profile"]
+    if "aiMenu" in extra or re.fullmatch(r"[1-3]번 공고 분석", q):
+        return list_ai_reply(store, uid, s, q, extra, clock)
     choice=re.fullmatch(r"([1-3])번\s*공고",q)
     if "choiceMenu" in extra:
         if not choice or not s.get("menu") or extra["choiceMenu"]!=s["menu"]: return reply("이전 목록입니다. 현재 공고 선택을 유지합니다.",[button("다른 공고 찾기")])

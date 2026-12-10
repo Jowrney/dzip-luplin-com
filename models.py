@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import advice
 from corpus import active
 from credentials import qwen_endpoint, secret
 from engine import compact, consult, follow_up, intent, law_search, searcher, terms
@@ -233,7 +234,8 @@ class Qwen:
         endpoint=valid_qwen_endpoint()
         if not endpoint:
             raise ModelError("Qwen HTTPS 엔드포인트 설정 오류")
-        body={"model":self.model,"messages":[{"role":"system","content":PROMPT},{"role":"user","content":payload}],
+        prompt=advice.INSTRUCTIONS if "adviceFacts" in json.loads(payload) else PROMPT
+        body={"model":self.model,"messages":[{"role":"system","content":prompt},{"role":"user","content":payload}],
               "response_format":{"type":"json_object"}}
         if os.environ.get("DZIP_QWEN_THINKING","1")=="1": body.update(enable_thinking=True,reasoning_effort="high")
         else: self.status["effort"]="미설정"
@@ -255,7 +257,7 @@ def public_question(q):
     # Project the utterance onto public housing concepts. Free text, identifiers and contact details never leave the server.
     concepts=["청년","대학생","취업준비생","재학","무주택","본인","부모","세대","연봉","소득","자산","자동차","예외","완화",
               "신혼","신생아","한부모","서류","제출","발표","배점","혼인","거주","근무","당첨","우선공급","일반공급",
-              "임대료","보증금","관리비","임대기간","재계약","계약금","확정","신청","접수","방법","기간","날짜","마감","온라인","장소","시각","법령"]
+              "임대료","보증금","관리비","임대기간","재계약","계약금","확정","신청","접수","방법","기간","날짜","마감","온라인","장소","시각","법령","추천","비교","준비"]
     matches=re.findall(r"(?<!\d)([1-9])\s*순위",q)
     return " ".join([*(v+"순위" for v in dict.fromkeys(matches)),*(v for v in concepts if v in q),intent(q),"조건을 확인해 주세요."])
 
@@ -351,7 +353,25 @@ def check_call_limit(value):
     if type(value) is not int or not 1 <= value <= 5:
         raise ValueError("모델별 호출 한도는 1~5 사이의 정수여야 합니다.")
 
-def execute(model,initial,base,c,nid,law,q,profile,max_calls=5):
+def advice_result(plan, data, q, profile):
+    mode="model-selected"
+    if data.get("action")=="answer":
+        # Older clients/models can still return verified quotes; make their local assembly explicit.
+        validate(data,plan.entries,q,profile)
+        refs={k for claim in data["claims"] for k in claim["refs"]}
+        choices={"action":"advise"}
+        for section in ("analysis","actions"):
+            options=[k for k,f in plan.facts.items() if f["section"]==section]
+            choices[section]=[k for k in options if refs.intersection(plan.facts[k]["refs"])][:4] or options[:1]
+        data=choices
+        mode="verified-quote-with-local-guidance"
+    result=plan.render(data)
+    sources={e["url"]:{k:e[k] for k in ("label","url","page","attachment")} for e in result["evidence"]}
+    return dict(advice=result,adviceMode=mode,text="\n".join([*result["analysis"],*result["actions"]]),
+                decision="확인필요",sources=list(sources.values()))
+
+
+def execute(model,initial,base,c,nid,law,q,profile,max_calls=5,advice_plan=None):
     check_call_limit(max_calls)
     start=time.perf_counter()
     entries=dict(initial)
@@ -363,7 +383,7 @@ def execute(model,initial,base,c,nid,law,q,profile,max_calls=5):
     try:
         with provider:
             for _ in range(max_calls):
-                body={**base,"evidence":[[k,v[0]] for k,v in entries.items()]}
+                body={**base,**(advice_plan.payload() if advice_plan else {"evidence":[[k,v[0]] for k,v in entries.items()]})}
                 if repair: body["correction"]=repair
                 calls+=1
                 raw=provider.turn(json.dumps(body,ensure_ascii=False))
@@ -373,15 +393,30 @@ def execute(model,initial,base,c,nid,law,q,profile,max_calls=5):
                         if calls == max_calls:
                             reason="추가 분석에 필요한 모델 호출 한도에 도달했습니다."
                             break
-                        more=lookup(c,nid,law,data,q)
+                        more=lookup(c,nid,None if advice_plan else law,data,q)
                         entries.update(more)
+                        if advice_plan:
+                            # Additional original lines can corroborate a known fact, never introduce a new recommendation.
+                            for key, (line, page) in more.items():
+                                if page.target==nid and key in advice_plan.entries:
+                                    advice_plan.proof[key]["text"]=line
                         lookups.append({"queries":data.get("queries",[]),"pages":data.get("pages",[]),"lines":len(more)})
                         continue
+                    if advice_plan:
+                        result=advice_result(advice_plan,data,q,profile)
+                        return dict(status="검증 완료",provider=model,**result,**metrics(provider,start,calls,lookups))
                     validate(data,entries,q,profile)
-                    return dict(status="검증 완료",provider=model,**present(data,entries,q,profile),**metrics(provider,start,calls,lookups))
+                    result=present(data,entries,q,profile)
+                    if model=="qwen":
+                        evidence=[{**source,"text":claim["text"]} for claim in result["claims"] for source in claim["sources"]]
+                        result.update(adviceMode="verified-topic-evidence",
+                                      advice={"notice":base["notice"],"analysis":[claim["text"] for claim in result["claims"]],
+                                              "actions":["선택한 공고의 인용된 원문에서 적용 대상과 시점을 확인하세요."],"evidence":evidence})
+                    return dict(status="검증 완료",provider=model,**result,**metrics(provider,start,calls,lookups))
                 except (ValueError,TypeError,AttributeError,KeyError) as e:
                     if repair: break
-                    repair="검증 실패. 현재 제공한 줄의 정확한 원문과 해당 순위를 사용하고 누락 요건은 확인필요로 표시하세요. "+str(e)[:70]
+                    repair=("검증 실패. adviceFacts에서 질문에 맞는 ID로만 analysis와 actions 목록을 작성하세요. " if advice_plan else
+                            "검증 실패. 현재 제공한 줄의 정확한 원문과 해당 순위를 사용하고 누락 요건은 확인필요로 표시하세요. ")+str(e)[:70]
     except Exception as e:
         reason=str(e) if isinstance(e,ModelError) else "모델 연결 실패 또는 응답 중단"
     return dict(status=reason,provider=model,decision="확인필요",**metrics(provider,start,calls,lookups))
@@ -394,14 +429,27 @@ def analyze(nid,q,profile,clock,mode="sol",max_calls=5):
     check_call_limit(max_calls)
     if reason:=available(mode): raise ModelError(reason)
     c=active()
+    models=MODEL_MODES[mode]
+    if "qwen" in models:
+        from server import safe_profile
+        profile=safe_profile(profile)
     local,pages=consult(nid,q,profile,clock,deep=True)
     yield {"event":"evidence","answer":local}
-    law,laws,_=law_search(c,c.notices[nid],q,clock)
+    if mode=="qwen" and intent(q)!="법령":
+        law,laws={"version":None},[]
+    else:
+        law,laws,_=law_search(c,c.notices[nid],q,clock)
     public=public_question(q)
     entries={**pack(pages,public,8500),**pack(laws,public,2400)}
     base=dict(notice=c.notices[nid]["title"],question=public,profile=summary(profile),asOf=clock.isoformat(),law=law)
-    models=MODEL_MODES[mode]
+    personal=advice.relevant_profile(profile,q)
+    plan=advice.build(c,nid,q,personal,clock,local,pages) if "qwen" in models and c.notices[nid].get("files") else None
+    qwen_base={"notice":base["notice"],"question":public,"profile":summary(personal),"asOf":base["asOf"]}
+    if intent(q)=="법령": qwen_base["law"]=law
+    proof=[qwen_base if mode=="qwen" else base, plan.payload() if plan and mode=="qwen" else [(k,v[0]) for k,v in entries.items()]]
+    fingerprint=hashlib.sha256(json.dumps(proof,ensure_ascii=False).encode()).hexdigest()
     with ThreadPoolExecutor(max_workers=len(models)) as pool:
-        jobs=[pool.submit(execute,m,entries,base,c,nid,law["version"],public,profile,max_calls) for m in models]
+        jobs=[pool.submit(execute,m,entries,qwen_base if m=="qwen" else base,c,nid,law["version"],
+                          public,personal if m=="qwen" else profile,max_calls,plan if m=="qwen" else None) for m in models]
         results=[f.result() for f in jobs]
-    yield {"event":"result","models":results,"initialEvidenceHash":hashlib.sha256(json.dumps([base,[(k,v[0]) for k,v in entries.items()]],ensure_ascii=False).encode()).hexdigest()}
+    yield {"event":"result","models":results,"initialEvidenceHash":fingerprint}

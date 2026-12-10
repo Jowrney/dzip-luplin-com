@@ -88,11 +88,13 @@ class Handler(BaseHTTPRequestHandler):
             c=active()
             if path=="/health":
                 from models import available
+                with self.server.sessions.jobs_lock:
+                    callbacks=dict(self.server.sessions.callback_counts)
                 self.send(dict(status="ok",generation=c.gen.name,notices=len(c.notices),
                                sol=self.server.sol_status,openai=available("openai") is None,
                                qwen=available("qwen") is None,
                                skill=bool(self.server.skill_key and self.server.bot_id),
-                               skillResponses=self.server.skill_responses))
+                               skillResponses=self.server.skill_responses,callbacks=callbacks))
             elif path=="/api/catalog":
                 self.send(dict(notices=[c.describe(n,clock()) for n in c.notices.values()],asOf=clock().isoformat(),
                                collected=c.collected,generation=c.gen.name))
@@ -151,8 +153,11 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(bot,str): bot=bot.removesuffix("!")
                 if not match(bot,self.server.bot_id): return self.error(403,"스킬 인증 오류")
                 from dialogue import skill
-                answer=skill(self.server.sessions,bot,obj,clock())
+                callback_ready=threading.Event()
+                answer=skill(self.server.sessions,bot,obj,clock(),callback_ready=callback_ready)
                 self.send(answer)
+                self.wfile.flush()
+                callback_ready.set()
                 with self.server.metrics_lock: self.server.skill_responses+=1
                 return
             q=question(obj.get("question",obj.get("query")))

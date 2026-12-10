@@ -150,8 +150,9 @@ def main(report_dir=RUNTIME/"reports"):
     flow={}
     def test6():
         r=client.chat("36세 미혼 서울 거주 연봉 5000, 지역 관계없이 추천")
-        menu=buttons(r)
+        menu=[item for item in buttons(r) if "choiceMenu" in item.get("extra",{})]
         check(1<=len(menu)<=3 and "1️⃣" in msg(r) and menu[0]["label"]==menu[0]["messageText"]=="1번 공고","추천 목록 형식")
+        check(any(item["label"]=="AI 답변 받기" and item.get("extra",{}).get("aiMenu") for item in buttons(r)),"추천 목록의 AI 상담 바로가기")
         s=client.click(menu[0])
         selected=msg(s)
         check(all(v in selected for v in ("1번 공고",c.notices[SEOUL]["title"],"36세","미혼","거주지 서울","희망 지역 전국","5,000","접수")),"선택 공고와 입력 조건")
