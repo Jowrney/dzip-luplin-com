@@ -1,0 +1,76 @@
+import re
+from decision import RESIDENCY
+
+REGIONS = "서울 부산 대구 인천 광주 대전 울산 세종 경기 강원 충북 충남 전북 전남 경북 경남 제주".split()
+FIELDS = {"age":"나이", "marriage":"혼인", "income":"연봉", "home":"주택", "residence":"거주지",
+          "region":"희망 지역", "family":"가구원", "student":"재학", "job":"취업 상태",
+          "applicantKind":"신청 주체","registryAgeAtNotice":"공고일 등본상 만 나이",
+          "registryAgeAtContract":"계약일 등본상 만 나이","registryResidencePeriod":"등본상 거주 요건"}
+REGION = "(" + "|".join(REGIONS) + ")"
+
+def extract(text):
+    p = {}
+    m = re.search(r"(?<!\d)(\d{1,3})\s*(?:세|살)(?!대)", text)
+    if m and 0<int(m[1])<120:
+        p["age"] = int(m[1])
+    for term in ("미혼","기혼","이혼","사별"):
+        if term in text and not re.search(term+r"(?:이|은)?\s*아니",text):
+            p["marriage"] = term
+    m = re.search(r"(?:제\s*|본인\s*)?(?:연봉|연소득)\s*(?:이|은|는)?\s*([\d,]+(?:\.\d+)?)\s*(천만|억|백만|만|원)?",text)
+    if m and not re.search(r"(부모|어머니|아버지|기준|한도)(?:님|의)?\s*$",text[:m.start()]):
+        val = float(m[1].replace(",",""))
+        unit = m[2] or ("원" if val>=100000 else "만")
+        p["income"] = round(val*{"억":10000,"천만":1000,"백만":100,"만":1,"원":.0001}[unit])
+    if not re.search(r"부모.{0,6}(무주택|주택|집)|무주택.{0,5}(?:기준|질문|조건|인가요|아니)",text):
+        if re.search(r"무주택(?:이에요|입니다|이야|이고|$)|(?:집|주택)(?:이|은)?\s*없",text):
+            p["home"] = "무주택"
+        elif re.search(r"유주택|(?:제|본인)\s*(?:명의|소유).{0,4}(?:집|주택)|주택을\s*(?:소유|보유)하고",text):
+            p["home"] = "주택 보유"
+    m = re.search(REGION+r"(?:특별시|광역시|시|도)?(?:에서?|에)?\s*(?:거주|살[고아아요]|사는데|삽니다)",text)
+    if m:
+        p["residence"] = m[1]
+    if re.search(r"어디든|전국|지역.{0,6}(관계없|무관|상관없|상관.?없|관계.?없)",text):
+        p["region"] = "전국"
+    else:
+        for region in REGIONS:
+            if re.search(region+r"(?:에서?|으로|로)?\s*(?:공고\s*)?(?:추천|희망|원해|찾)",text) or text.strip()==region:
+                p["region"] = region
+    if re.search(r"(재학\s*중|재학생이에요|대학생입니다|대학생이에요)",text):
+        p["student"]="재학"
+    if re.search(r"재학.{0,3}(아니|않)|학생이\s*아니",text):
+        p["student"]="해당 없음"
+    if re.search(r"취업준비생(?:이에요|입니다)|미취업(?:이에요|입니다)",text):
+        p["job"]="미취업"
+    m=re.search(r"([1-9])\s*인\s*가구",text)
+    if m: p["family"]=int(m[1])
+    if re.search(r"개인\s*자격으로\s*신청(?:해요|합니다|할게요)",text): p["applicantKind"]="개인"
+    for word,field in (("공고일","registryAgeAtNotice"),("계약일","registryAgeAtContract")):
+        age=re.search(word+r"(?:에|의)?\s*(?:주민등록표|등본)상\s*만\s*(\d{1,3})\s*(?:세|살)",text)
+        if age and int(age[1])<120: p[field]=int(age[1])
+    for v in RESIDENCY:
+        if text.strip()==v: p["registryResidencePeriod"]=v
+    return p
+
+def summary(p):
+    parts = []
+    for k,v in p.items():
+        if k not in FIELDS: continue
+        if k=="income": parts.append(f"연봉 {v:,}만 원")
+        elif k=="age": parts.append(f"{v}세")
+        elif k=="family": parts.append(f"{v}인 가구")
+        elif k in ("registryAgeAtNotice","registryAgeAtContract"): parts.append(f"{FIELDS[k]} {v}세")
+        elif k in ("residence","region"): parts.append(f"{FIELDS[k]} {v}")
+        else: parts.append(str(v))
+    return " · ".join(parts)
+
+def eligible_candidate(n,p):
+    if n["status"]=="마감":
+        return False
+    if p.get("region") and p["region"]!="전국" and p["region"] not in (n["region"]+n["title"]):
+        return False
+    title = n["title"]
+    if re.search("청년|기숙사",title) and p.get("age",0)>39 and p.get("student")!="재학" and p.get("job")!="미취업":
+        return False
+    if "고령자" in title and p.get("age",100)<65: return False
+    if re.search("신혼|신생아",title) and p.get("marriage")=="미혼": return False
+    return True

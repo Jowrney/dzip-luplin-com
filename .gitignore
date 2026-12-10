@@ -1,0 +1,40 @@
+# 로컬 키트와 실행 상태
+.runtime/
+runtime-sdk/
+node_modules/
+__pycache__/
+*.py[cod]
+DzipKit/
+DzipDataDev/
+data/
+model-cache/
+page-index/
+
+# 자격 증명과 세션
+.env
+.env.*
+.auth/
+.codex/
+.ssh/
+*.key
+*.pem
+*.pfx
+*.dpapi
+*.ppk
+known_hosts
+previous-ingress-action.json
+admin-support.zip
+*.sqlite*
+*.db
+*.db-*
+*.log
+*.out
+*.err
+
+# 키트 배포물, 원문, 모델
+*.zip
+*.tgz
+*.pdf
+*.gguf
+*.safetensors
+*.onnx
