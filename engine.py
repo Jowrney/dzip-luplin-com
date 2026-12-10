@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from corpus import active, digest
-from eligibility import brief, rank_answer, rank_overview, youth_rules
+from eligibility import brief, rank_answer, rank_overview, youth_brief, youth_rules
 from profile import eligible_candidate
 from retrieval import Search
 from settings import now
@@ -563,8 +563,11 @@ def detail_answer(pages,diag,q,profile):
             return res
         if ("순위" in topics and not ranks) or (topics and set(topics)<={"소득","자산","자동차","연봉","부모"}
                                                 and any(w in topics for w in ("소득","자산","자동차","연봉"))):
-            return make_answer(rank_overview(rules),[page],diag,"확인필요","어느 순위를 확인할까요?",nextField="rank",
-                               choices=[f"{r}순위" for r in sorted(rules["ranks"])]+["순위를 잘 모르겠어요"])
+            result=youth_brief(page,rules,profile,pages)
+            if re.search(r"차이|구분|비교|종류|순위별",q):
+                result["text"]=rank_overview(rules)+"\n"+result["text"]
+            result["diagnostics"]=diag
+            return result
         if "부모" in topics and re.search(r"무주택|주택|집",q) and rules["parentsMayOwn"]:
             return make_answer("이 공고는 신청자 본인의 무주택 여부를 봐요. 부모가 주택을 소유해도 신청할 수 있어요. "
                                "미혼·연령 또는 대체 자격과 해당 순위 요건도 함께 확인해야 해요.",[page],diag,"확인필요")

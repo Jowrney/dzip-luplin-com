@@ -68,7 +68,7 @@ class DialogueTests(unittest.TestCase):
         self.assertEqual(text.count("?"), 1, text)
         question = next(line for line in text.splitlines() if "?" in line)
         self.assertRegex(question, question_pattern)
-        self.assertRegex(text, r"출처[^\n]*공고문 3쪽")
+        self.assertRegex(text, r"출처[^\n]*공고문 (?:\d+·)*3(?:·\d+)*쪽")
 
     def state(self, user=USER):
         return self.store.get(self.store.uid(BOT, user))
@@ -103,13 +103,168 @@ class DialogueTests(unittest.TestCase):
         self.assertEqual(self.state()["profile"]["home"], "무주택")
         self.short_confirmation(response, "무주택")
         self.assertNotRegex(msg(response), r"(가구|세대|본인을 포함).{0,25}(몇\s*명|인원.{0,3}수)")
-        self.assert_youth_question(response, r"순위|급여|소득|자산")
+        self.assert_youth_question(response, r"수급|한부모|차상위|급여|유형|해당")
+        self.assertEqual(self.state()["pendingField"], "priorityGroup")
+        for group in ("수급", "한부모", "차상위"):
+            self.assertIn(group, msg(response))
         self.choice(response, r"자세히|심층")
+
+    def open_unknown_rank(self, user=USER):
+        # Copy of a button and SQLite payload actually issued by the previous release.
+        # Synthetic ids and tickets are sufficient; these digest values describe the prior public text.
+        label = "순위를 잘 모르겠어요"
+        ticket = "synthetic-previous-rank-ticket"
+        unknown = {"action": "message", "label": label, "messageText": label, "extra": {"ticket": ticket}}
+        saved = {"gen": active().gen.name, "profile": {**PROFILE, "residence": "서울", "region": "서울"},
+                 "assessment": {}, "menu": None, "ids": [SEOUL, "n60bd0b3df075"], "id": SEOUL, "ticket": ticket,
+                 "pending": None, "job": None, "follow": "어느 순위의 자격을 먼저 확인해 볼까요?", "pendingField": "rank",
+                 "shownConditions": ["8b2a3f2214c6add437ce", "99e44a58620fd0759346", "794988d0ab799d440529"],
+                 "offer": None, "last": "synthetic-previous-home-ticket", "question": "신청 자격 조건을 확인해 주세요.",
+                 "brief": True, "evidenceFor": SEOUL, "choices": ["1순위", "2순위", "3순위", label],
+                 "evidence": "공고일 기준 34세라면 19~39세 청년 연령 요건에 해당해요.\n"
+                             "미혼이고 본인은 무주택이라고 알려주셨어요.\n"
+                             "1순위는 수급자 가구·지원대상 한부모가족·차상위계층 가구, "
+                             "2순위는 본인과 부모의 소득·자산, 3순위는 본인의 소득·자산을 확인해요.\n\n출처 · 공고문 3쪽"}
+        self.store.save(self.store.uid(BOT, user), saved)
+        self.restart()
+        groups = self.click(unknown, user)
+        self.assertNotRegex(msg(groups), r"이미 반영|이전 상담")
+        self.assert_youth_question(groups, r"해당|가구|유형|자격|급여|받|있")
+        for target in ("1순위", "수급", "한부모", "차상위"):
+            self.assertIn(target, msg(groups))
+        return unknown, groups
+
+    def test_unknown_rank_button_is_applied_once_and_stays_with_its_notice(self):
+        unknown, groups = self.open_unknown_rank()
+        before = self.state()
+        self.assertNotIn("rank", before["assessment"])
+        duplicate = self.click(unknown)
+        self.assertRegex(msg(duplicate), r"이미 반영|이전 상담")
+        self.assertEqual(self.state(), before)
+
+        group_unknown = self.choice(groups, r"^모름$")
+        self.click(group_unknown)
+        self.assertEqual(self.state()["pendingField"], "combinedCount")
+        remembered = self.state()["assessment"]
+        schedule = self.chat("청약 접수는 언제인가요?")
+        self.assertRegex(msg(schedule), r"12월\s*14일.*10시")
+        self.assertIn("5쪽", msg(schedule))
+        self.assertFalse(self.state().get("pendingField"))
+        self.assertEqual(self.state()["assessment"], remembered)
+        menu = self.chat("다른 공고 찾기")
+        self.click(self.choice(menu, r"^2번 공고$"))
+        self.restart()
+        changed = self.state()
+        self.assertNotEqual(changed["id"], SEOUL)
+        for stale in (unknown, group_unknown):
+            self.assertIn("이전", msg(self.click(stale)))
+            self.assertEqual(self.state(), changed)
+
+    def test_known_first_priority_type_is_not_treated_as_a_numeric_rank(self):
+        _, groups = self.open_unknown_rank()
+        single_parent = self.choice(groups, r"한부모")
+        self.restart()
+        response = self.click(single_parent)
+        self.assertEqual(self.state()["assessment"].get("priorityGroup"), single_parent["label"])
+        self.assertNotIn(self.state().get("pendingField"), ("rank", "priorityGroup"))
+        self.assert_youth_question(response, r"본인.*한부모가족\s*증명서")
+        self.assertNotIn("이미 반영", msg(response))
+
+    def test_first_turn_benefit_and_resident_facts_avoid_lower_rank_financial_questions(self):
+        menu = self.chat("34세 미혼, 무주택이에요, 서울에서 공고 추천, 저는 일반 내국인이에요, 제가 주거급여를 받고 있어요")
+        selected = self.click(self.choice(menu, r"^1번 공고$"))
+        self.restart()
+        state = self.state()
+        self.assertEqual(state["id"], SEOUL)
+        self.assertEqual(state["assessment"]["priorityGroup"], "수급자 가구")
+        self.assertEqual(state["assessment"]["benefitHolder"], "본인")
+        self.assertEqual(state["assessment"]["residentStatus"], "일반 내국인")
+        self.assertRegex(msg(selected), r"수급자 가구[^\n]*1순위|1순위[^\n]*수급자 가구")
+        self.assertIn("3쪽", msg(selected))
+        self.assertNotIn("?", msg(selected))
+        self.assertFalse(state.get("pendingField"))
+
+    def test_undetermined_priority_keeps_parent_and_applicant_assessments_separate(self):
+        _, groups = self.open_unknown_rank()
+        prompt = self.click(self.choice(groups, r"^모름$"))
+        self.assert_youth_question(prompt, r"(본인|부모).*(몇\s*명|인원)")
+        self.assertEqual(self.state()["pendingField"], "combinedCount")
+        self.assertFalse(any(re.fullmatch(r"\d순위", b["label"]) for b in buttons(prompt)))
+        values = {"combinedCount": ("두 명", 2), "combinedIncome": ("420만 원", 4_200_000),
+                  "combinedAssets": ("2억 원", 200_000_000), "combinedCar": ("5000만 원", 50_000_000),
+                  "ownIncome": ("310만 원", 3_100_000), "ownAssets": ("1억 원", 100_000_000),
+                  "ownCar": ("800만 원", 8_000_000)}
+        given = {}
+        visited = set()
+        while field := self.state().get("pendingField"):
+            self.assertLess(len(visited), 15, msg(prompt))
+            self.assertNotIn(field, visited, msg(prompt))
+            visited.add(field)
+            self.assertNotIn(field, ("age", "home", "marriage", "income", "rank", "priorityGroup"))
+            if field == "residentStatus":
+                local = self.choice(prompt, r"일반\s*내국인")
+                self.restart()
+                prompt = self.click(local)
+                status = self.state()
+                self.assertEqual({**status["profile"], **status["assessment"]}.get(field), "일반 내국인")
+                continue
+            if field not in values:
+                self.restart()
+                prompt = self.chat("모름")
+                continue
+            self.assert_youth_question(prompt, r"본인|부모|신청자")
+            self.restart()
+            text, expected = values[field]
+            prompt = self.chat(text)
+            given[field] = expected
+            assessment = self.state()["assessment"]
+            self.assertEqual({k: v for k, v in assessment.items() if k in values}, given)
+            self.assertEqual(assessment.get("priorityGroup"), "모름")
+        self.assertEqual(set(given), set(values))
+        self.assertRegex(msg(prompt), r"1순위|우선")
+        self.assertIn("2순위", msg(prompt))
+        self.assertIn("3순위", msg(prompt))
+        self.assertNotIn("family", self.state()["profile"])
+        self.assertEqual(self.state()["profile"]["income"], 4320)
+
+    def test_repeated_unknown_answers_end_in_a_summary_and_allow_a_schedule_question(self):
+        selected = self.open_seoul()
+        groups = self.click(self.choice(selected, r"^무주택이에요$"))
+        prompt = self.click(self.choice(groups, r"^모름$"))
+        self.assertEqual(self.state()["pendingField"], "combinedCount")
+        visited = set()
+        while field := self.state().get("pendingField"):
+            self.assertLess(len(visited), 15, msg(prompt))
+            self.assertNotIn(field, visited, msg(prompt))
+            self.assertNotIn(field, ("rank", "priorityGroup"))
+            visited.add(field)
+            self.restart()
+            self.assertEqual(self.state()["pendingField"], field)
+            prompt = self.chat("모름")
+        self.assertTrue(visited)
+        self.assertEqual(self.state()["assessment"].get("priorityGroup"), "모름")
+        self.assertTrue(visited.issubset(self.state()["assessment"].get("deferredFields", [])))
+        summary = msg(prompt)
+        self.assertNotRegex(summary, r"이미 반영|어느 순위|어떤 순위")
+        self.assertRegex(summary, r"미확인|확인.{0,6}필요|보류|확인.{0,4}남|아직 확인할 항목")
+        self.assertRegex(summary, r"1순위.{0,12}(복지|우선|자격)")
+        self.assertIn("3쪽", summary)
+        topics = {"combinedCount": r"인원|가구원|인\s*가구", "combinedIncome": "소득", "ownIncome": "소득",
+                  "combinedAssets": "자산", "ownAssets": "자산", "combinedCar": "자동차|차량",
+                  "ownCar": "자동차|차량", "residentStatus": "국적|내국인|거주"}
+        for field in visited & topics.keys():
+            self.assertRegex(summary, topics[field], field)
+        self.assertRegex(summary, "부모")
+        self.assertRegex(summary, "본인")
+        schedule = self.chat("청약 접수는 언제인가요?")
+        self.assertRegex(msg(schedule), r"12월\s*14일.*10시")
+        self.assertIn("5쪽", msg(schedule))
+        self.assertFalse(self.state().get("pendingField"))
 
     def test_second_priority_counts_only_members_assessed_with_the_applicant(self):
         selected = self.open_seoul()
-        rank_prompt = self.click(self.choice(selected, r"^무주택이에요$"))
-        count_prompt = self.click(self.choice(rank_prompt, r"^2순위$"))
+        self.click(self.choice(selected, r"^무주택이에요$"))
+        count_prompt = self.chat("2순위")
         self.assert_youth_question(count_prompt, r"(본인|부모).*(몇\s*명|인원)")
         self.restart()
         self.chat("0명")
@@ -143,7 +298,7 @@ class DialogueTests(unittest.TestCase):
                 self.assertEqual(self.state()["profile"], {**PROFILE, "family": count})
                 people = "두" if count == 2 else "네"
                 self.short_confirmation(response, rf"{count}\s*(인|명)|{people}\s*명")
-                self.assert_youth_question(response, r"순위|급여|소득|자산")
+                self.assert_youth_question(response, r"수급|한부모|차상위|급여|유형|해당")
                 self.choice(response, r"자세히|심층")
 
     def test_invalid_household_count_keeps_valid_followup_available(self):

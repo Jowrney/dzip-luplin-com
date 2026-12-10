@@ -1,0 +1,65 @@
+{
+  "start": "2026-12-10T15:53:59.804957+09:00",
+  "sampleType": "loopback /kakao/skill actual messageText plus clientExtra; 6 independently persisted synthetic sessions",
+  "firstButtonMs": [
+    49.2,
+    46.23,
+    53.45,
+    39.55,
+    26.21,
+    25.1
+  ],
+  "secondButtonMs": [
+    42.05,
+    55.79,
+    59.31,
+    52.31,
+    31.52,
+    34.15
+  ],
+  "lastFirstClick": "지금 순위를 정하실 필요는 없어요. 알려주신 조건으로 해당할 수 있는 순위를 함께 확인해 볼게요.\n1순위는 복지 자격을 확인해요.\n\n생계·의료·주거급여 수급 가구, 지원대상 한부모가족, 차상위계층 가구 중 해당하는 항목이 있나요?\n\n출처 · 공고문 3쪽",
+  "lastSecondClick": "2순위는 함께 심사하는 인원에 따라 소득 한도가 달라요.\n미확인으로 둔 항목 · 1순위 복지 자격\n\n본인과 심사 대상 부모를 합하면 몇 명인가요?\n\n출처 · 공고문 3쪽",
+  "moreUnknowns": [
+    {
+      "field": "combinedCount",
+      "ms": 43.1
+    },
+    {
+      "field": "combinedIncome",
+      "ms": 42.62
+    },
+    {
+      "field": "combinedAssets",
+      "ms": 16.21
+    },
+    {
+      "field": "combinedCar",
+      "ms": 25.92
+    },
+    {
+      "field": "ownIncome",
+      "ms": 25.73
+    },
+    {
+      "field": "ownAssets",
+      "ms": 14.93
+    },
+    {
+      "field": "ownCar",
+      "ms": 43.17
+    },
+    {
+      "field": "residentStatus",
+      "ms": 39.32
+    }
+  ],
+  "summary": "공고일 기준 34세라면 19~39세 청년 연령 요건에 해당해요.\n미혼이고 본인은 무주택이라고 알려주셨어요.\n재외국민은 주민등록신고한 거주자에 한해 신청할 수 있어요.\n최종 신청 자격은 공고일 기준 사실과 증빙으로 확인해 주세요.\n미확인 항목 · 1순위 복지 자격, 2순위 심사 인원, 2순위 본인과 심사 대상 부모 월평균소득, 2순위 본인과 심사 대상 부모 총자산, 2순위 본인과 심사 대상 부모 자동차가액, 3순위 본인 월평균소득, 3순위 본인 총자산, 3순위 본인 자동차가액, 국적·재외국민 주민등록 여부\n\n출처 · 공고문 3쪽",
+  "modelCalls": {
+    "analyze": 0,
+    "sol": 0,
+    "qwen": 0
+  },
+  "firstButtonRepeatMedianMs": 39.55,
+  "secondButtonRepeatMedianMs": 52.31,
+  "end": "2026-12-10T15:54:01.156046+09:00"
+}

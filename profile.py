@@ -9,6 +9,24 @@ FIELDS = {"age":"나이", "marriage":"혼인", "income":"연봉", "home":"주택
           "rank":"확인 중인 순위","rankUnknown":"순위 미확인","priorityGroup":"우선 자격",
           "assessmentFamilySize":"이번 순위의 심사 인원","assessmentMonthlyIncome":"심사 월평균소득",
           "assessmentAssets":"심사 총자산","assessmentCar":"심사 자동차가액"}
+AMOUNT_LABELS = {
+    "combinedIncome": "본인·부모 월평균소득", "combinedAssets": "본인·부모 총자산",
+    "combinedCar": "본인·부모 자동차가액", "ownIncome": "본인 월평균소득",
+    "ownAssets": "본인 총자산", "ownCar": "본인 자동차가액",
+}
+INTAKE_OPTIONS = {
+    "residentStatus": ("일반 내국인", "주민등록한 재외국민 거주자", "그 밖의 재외국민", "외국 국적자"),
+    "benefitHolder": ("본인", "부모"),
+    "householdHome": ("세대원 모두 무주택", "주택을 소유한 세대원 있음"),
+}
+BOOL_FIELDS = {"recentGraduate", "sameRegistry", "singleParentCertificate"}
+INTAKE_LABELS = {
+    **AMOUNT_LABELS, "combinedCount": "본인·심사 대상 부모 인원", "residentStatus": "국적·거주 구분",
+    "benefitHolder": "급여·차상위 자격 보유자", "recentGraduate": "공고의 졸업·중퇴 기간 요건",
+    "sameRegistry": "부모와 주민등록표 등재", "singleParentCertificate": "본인 명의 한부모가족증명서 발급",
+    "householdHome": "심사 대상 세대의 주택 보유",
+}
+FIELDS.update(INTAKE_LABELS)
 REGION = "(" + "|".join(REGIONS) + ")"
 
 def extract(text):
@@ -25,7 +43,7 @@ def extract(text):
         unit = m[2] or ("원" if val>=100000 else "만")
         p["income"] = round(val*{"억":10000,"천만":1000,"백만":100,"만":1,"원":.0001}[unit])
     if not re.search(r"부모.{0,6}(무주택|주택|집)|무주택.{0,5}(?:기준|질문|조건|인가요|아니)",text):
-        if re.search(r"무주택(?:이에요|입니다|이야|이고|$)|(?:집|주택)(?:이|은)?\s*없",text):
+        if re.search(r"무주택(?:이에요|입니다|이야|이고|자(?:입니다|예요)?|[\s,·.]|$)|(?:집|주택)(?:이|은)?\s*없",text):
             p["home"] = "무주택"
         elif re.search(r"유주택|(?:제|본인)\s*(?:명의|소유).{0,4}(?:집|주택)|주택을\s*(?:소유|보유)하고",text):
             p["home"] = "주택 보유"
@@ -64,8 +82,11 @@ def summary(p):
         elif k=="rank": parts.append(f"{v}순위")
         elif k=="rankUnknown": parts.append("순위 미확인")
         elif k=="assessmentFamilySize": parts.append(f"심사 인원 {v}명")
-        elif k in ("assessmentMonthlyIncome","assessmentAssets","assessmentCar"):
+        elif k in AMOUNT_LABELS or k in ("assessmentMonthlyIncome","assessmentAssets","assessmentCar"):
             parts.append(f"{FIELDS[k]} {v:,}원")
+        elif k=="combinedCount": parts.append(f"{FIELDS[k]} {v}명")
+        elif k in BOOL_FIELDS: parts.append(f"{FIELDS[k]} {'예' if v else '아니요'}")
+        elif k in INTAKE_OPTIONS: parts.append(f"{FIELDS[k]} · {v}")
         elif k in ("registryAgeAtNotice","registryAgeAtContract"): parts.append(f"{FIELDS[k]} {v}세")
         elif k in ("residence","region"): parts.append(f"{FIELDS[k]} {v}")
         else: parts.append(str(v))

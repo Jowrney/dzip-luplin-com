@@ -35,19 +35,23 @@ def question(value):
     return value.strip()
 
 def safe_profile(obj):
-    from profile import REGIONS
+    from profile import BOOL_FIELDS, INTAKE_OPTIONS, REGIONS
     from decision import APPLICANT,RESIDENCY
     if not isinstance(obj,dict): raise ValueError("조건 형식 오류")
     options={"marriage":["미혼","기혼","사별","이혼"],"home":["무주택","주택 보유"],
              "student":["재학","해당 없음"],"region":["전국",*REGIONS],"residence":REGIONS,"job":["미취업","취업"],
-             "applicantKind":APPLICANT,"registryResidencePeriod":RESIDENCY,"priorityGroup":GROUPS}
+             "applicantKind":APPLICANT,"registryResidencePeriod":RESIDENCY,"priorityGroup":GROUPS,**INTAKE_OPTIONS}
     bounds={"age":119,"family":30,"income":9999999,"registryAgeAtNotice":119,"registryAgeAtContract":119,
-            "rank":3,"assessmentFamilySize":30,**dict.fromkeys(MONEY,10**14)}
+            "rank":3,"assessmentFamilySize":30,"combinedCount":30,**dict.fromkeys(MONEY,10**14)}
     p={}
     for k,v in obj.items():
-        if k in options and v in options[k]: p[k]=v
-        elif k=="rankUnknown" and type(v) is bool: p[k]=v
-        elif k in bounds and type(v) is int and (1 if k in ("family","rank","assessmentFamilySize") else 0)<=v<=bounds[k]:
+        if k=="deferredFields":
+            if not isinstance(v,list) or len(v)>len(FIELDS) or any(not isinstance(field,str) or field not in FIELDS for field in v):
+                raise ValueError("미확인 조건 형식 오류")
+            p[k]=list(dict.fromkeys(v))
+        elif k in options and isinstance(v,str) and v in options[k]: p[k]=v
+        elif (k=="rankUnknown" or k in BOOL_FIELDS) and type(v) is bool: p[k]=v
+        elif k in bounds and type(v) is int and (1 if k in ("family","rank","assessmentFamilySize","combinedCount") else 0)<=v<=bounds[k]:
             p[k]=v
         elif k in FIELDS: raise ValueError("조건 범위를 확인해 주세요.")
     return p

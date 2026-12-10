@@ -2,13 +2,13 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-from profile import extract
+from profile import AMOUNT_LABELS, BOOL_FIELDS, FIELDS, INTAKE_LABELS, INTAKE_OPTIONS, extract
 from decision import APPLICANT, RESIDENCY
 
 # These answers depend on the selected notice and income assessment group.
 SCOPED = {"rank", "rankUnknown", "priorityGroup", "assessmentFamilySize",
-          "assessmentMonthlyIncome", "assessmentAssets", "assessmentCar"}
-MONEY = {"assessmentMonthlyIncome", "assessmentAssets", "assessmentCar"}
+          "assessmentMonthlyIncome", "assessmentAssets", "assessmentCar", "deferredFields", *INTAKE_LABELS}
+MONEY = {"assessmentMonthlyIncome", "assessmentAssets", "assessmentCar", *AMOUNT_LABELS}
 GROUPS = ("수급자 가구", "지원대상 한부모가족", "차상위계층 가구", "해당 없음", "모름")
 CHOICES = {
     "home": ("무주택이에요", "본인 명의 주택이 있어요"),
@@ -42,7 +42,10 @@ PEOPLE = re.compile(r"(?:(?:본인|저)(?:을|를|도)?포함(?:해|해서)?|총
 YES = {"네", "예", "응", "맞아요", "그래요", "그렇습니다", "맞습니다"}
 NO = {"아니요", "아니오", "아뇨", "아니에요", "아닙니다"}
 UNKNOWN = {"모름", "잘몰라요", "몰라요", "잘모르겠어요", "모르겠어요", "모르겠습니다", "순위를모르겠어요",
-           "순위를잘모르겠어요", "아직모르겠어요", "확인안했어요", "잘모릅니다"}
+           "순위를잘모르겠어요", "아직모르겠어요", "확인안했어요", "잘모릅니다", "건너뛰기", "나중에확인",
+           "잘모름", "모르겠는데요", "금액을몰라요", "모르겠음", "건너뛸게요",
+           "잘모르겠습니다", "나중에확인할게요"}
+RANK_UNKNOWN = {"순위를잘모르겠어요","순위를모르겠어요","순위를몰라요","제순위를모르겠어요"}
 
 def amount(text):
     """Require an explicit unit. Never infer 원 or 만 원 from a bare number."""
@@ -68,7 +71,7 @@ def short_reply(text):
 
 def parse_field(field, text, prompt=""):
     token = normalized(text)
-    if field in ("family", "assessmentFamilySize"):
+    if field in ("family", "assessmentFamilySize", "combinedCount"):
         if token in YES or token in NO: return {}
         match = PEOPLE.fullmatch(token)
         if match:
@@ -84,6 +87,9 @@ def parse_field(field, text, prompt=""):
         if token in UNKNOWN: return {field:"모름"}
         for group in GROUPS:
             if re.fullmatch(normalized(group) + ENDING, token): return {field:group}
+        if token in NO | {"없어요","해당없어요","해당없음","해당사항없어요"}: return {field:"해당 없음"}
+        if re.fullmatch(r"(?:저는|제가|저희가구는)?(?:생계|의료|주거)급여(?:를)?(?:받고있어요|받아요|수급자"+ENDING+r")",token):
+            return {field:"수급자 가구"}
     elif field in ("age","registryAgeAtNotice","registryAgeAtContract"):
         match = re.fullmatch(r"(?:만)?(\d{1,3})(?:세|살)?" + ENDING, token)
         if match and 0 < int(match[1]) < 120: return {field:int(match[1])}
@@ -104,6 +110,23 @@ def parse_field(field, text, prompt=""):
         return {field:"재학" if token in YES else "해당 없음"}
     elif field == "job":
         if token in {"취업중이에요","취업중입니다","재직중이에요","취업했어요","취업"}: return {field:"취업"}
+    elif field in BOOL_FIELDS:
+        if token in YES: return {field:True}
+        if token in NO: return {field:False}
+    elif field in INTAKE_OPTIONS:
+        for option in INTAKE_OPTIONS[field]:
+            if re.fullmatch(normalized(option) + ENDING, token): return {field:option}
+        if field=="residentStatus":
+            if token in {"내국인","내국인이에요","재외국민이아니에요"}:
+                return {field:"일반 내국인"}
+            if token in {"외국인","외국인이에요","외국국적이에요"}: return {field:"외국 국적자"}
+        if field=="benefitHolder":
+            if token in {"본인이에요","저예요","접니다","저요","저와부모","본인과부모"}: return {field:"본인"}
+            if token in {"부모님","부모님이에요","부모님이요","어머니","아버지"}: return {field:"부모"}
+        if field=="householdHome":
+            if token in YES: return {field:INTAKE_OPTIONS[field][0]}
+            if token in NO: return {field:INTAKE_OPTIONS[field][1]}
+            if token in {"모두무주택","모두무주택이에요","세대원모두무주택이에요"}: return {field:INTAKE_OPTIONS[field][0]}
     elif field in ("applicantKind","registryResidencePeriod"):
         for value in CHOICES[field]:
             if token==normalized(value): return {field:value}
@@ -113,24 +136,104 @@ def parse_field(field, text, prompt=""):
             digits=token.replace(",","")
             if len(digits)<=15 and int(digits)<=10**14: value=int(digits)
         if value is None and token in {"없어요","없습니다","없음"}: value = 0
+        if field in ("assessmentCar","ownCar","combinedCar") and re.fullmatch(r"(?:자동차|차량|차)(?:가|는|은)?(?:없어요|없습니다|없음)",token):
+            value=0
         if value is not None: return {field:value}
     return {}
+
+def stated_assessment(text):
+    """Recognize explicitly stated eligibility facts, with a named scope and unit for money."""
+    result={}
+    for clause in re.split(r"[,;\n]|[.](?:\s|$)",text):
+        value=normalized(clause)
+        if not value: continue
+        resident=re.fullmatch(r"(?:저는|제가|본인은)?(일반내국인|내국인|주민등록한재외국민거주자|그밖의재외국민|외국국적자|외국인)"+ENDING,value)
+        if resident: result.update(parse_field("residentStatus",resident[1]))
+        personal=re.fullmatch(r"(저는|제가|본인은|부모님만|부모님은)?(?:생계|의료|주거)급여(?:를)?(?:받고있어요|받아요|수급자"+ENDING+r")",value)
+        if personal:
+            result["priorityGroup"]="수급자 가구"
+            if personal[1]: result["benefitHolder"]="부모" if "부모" in personal[1] else "본인"
+        for group in GROUPS[:3]:
+            if re.fullmatch(r"(?:저는|제가|저희가구는)?"+normalized(group)+ENDING,value):
+                result["priorityGroup"]=group
+        count=re.fullmatch(r"(?:본인|저)(?:과|와|[+·])(?:심사대상)?부모(?:님)?(?:를)?(?:합해|포함해|포함|합산)?(?:총)?(\d{1,2})명"+ENDING,value)
+        if count and 1<=int(count[1])<=30: result["combinedCount"]=int(count[1])
+    scope_pattern=r"(본인\s*(?:과|[+·])\s*부모(?:님)?(?:\s*합산)?|저와\s*부모님|본인|제)"
+    label_pattern=r"(심사\s*월평균\s*소득|월평균\s*소득|총\s*자산|자동차\s*가액|차량\s*가액)"
+    figure=r"((?:[\d,]+(?:\.\d+)?\s*(?:억\s*원?|천만\s*원?|백만\s*원?|만\s*원?|천\s*원|원)\s*)+|없어요|없습니다|없음)"
+    for m in re.finditer(scope_pattern+r"(?:의)?\s*"+label_pattern+r"(?:은|는|이|가)?\s*"+figure,text):
+        if re.match(r"\s*(?:이하|이상|기준|한도|보다|미만|초과)",text[m.end():]): continue
+        who,label,raw=m.groups()
+        prefix="combined" if "부모" in who else "own"
+        metric="Income" if "소득" in label else "Assets" if "자산" in label else "Car"
+        value=0 if raw.startswith("없") else amount(raw.strip())
+        if value is not None: result[prefix+metric]=value
+    return result
 
 def consume(field, prompt, text):
     """Return explicit facts and whether the utterance answers a pending question."""
     if re.search(r"\?|(?:인가요|되나요|있나요|얼마예요|언제예요|되죠|되니|할까요)[.!]?$", text):
         return {}, False
+    token=normalized(text)
+    if token in RANK_UNKNOWN:
+        return {"rankUnknown":True},True
+    if m:=re.fullmatch(r"([1-3])순위"+ENDING,token):
+        return {"rank":int(m[1])},True
+    if field in FIELDS and token in UNKNOWN:
+        if field=="rank": return {"rankUnknown":True},True
+        if field=="priorityGroup": return {field:"모름","deferredFields":[field]},True
+        return {"deferredFields":[field]},True
     facts = extract(text)
+    facts.update(stated_assessment(text))
     direct = parse_field(field, text, prompt) if field else {}
-    if field == "assessmentFamilySize" and direct:
+    if field in ("assessmentFamilySize","combinedCount") and direct:
         facts.pop("family", None)
+    if field=="householdHome" and direct:
+        facts.pop("home",None)
     facts.update(direct)
     return facts, bool(direct or (field and field in facts))
 
 def merge(profile, assessment, facts):
+    rank_fields=("assessmentFamilySize","assessmentMonthlyIncome","assessmentAssets","assessmentCar")
+    scopes={2:dict(zip(rank_fields,("combinedCount","combinedIncome","combinedAssets","combinedCar"))),
+            3:dict(zip(rank_fields[1:],("ownIncome","ownAssets","ownCar")))}
+    # Old SQLite sessions kept the last explicitly selected rank's amounts under
+    # generic field names. Recover only values whose original scope is known.
+    for old,key in scopes.get(assessment.get("rank"),{}).items():
+        if old in assessment: assessment.setdefault(key,assessment[old])
+    deferred=set(assessment.get("deferredFields",[]))
     if ("rank" in facts and facts["rank"] != assessment.get("rank")) or facts.get("rankUnknown"):
-        assessment.clear()
+        for key in (*rank_fields,"rank","rankUnknown"):
+            assessment.pop(key,None)
+            deferred.discard(key)
     if "assessmentFamilySize" in facts and facts["assessmentFamilySize"] != assessment.get("assessmentFamilySize"):
         assessment.pop("assessmentMonthlyIncome", None)
-    profile.update({k:v for k,v in facts.items() if k not in SCOPED})
-    assessment.update({k:v for k,v in facts.items() if k in SCOPED})
+    rank=facts.get("rank",assessment.get("rank"))
+    count=facts.get("combinedCount",facts.get("assessmentFamilySize") if rank==2 else None)
+    if count is not None and "combinedCount" in assessment and count!=assessment["combinedCount"]:
+        for key in ("combinedIncome","combinedAssets","combinedCar"):
+            assessment.pop(key,None)
+            deferred.discard(key)
+        if rank==2:
+            for key in rank_fields[1:]:
+                assessment.pop(key,None)
+                deferred.discard(key)
+    if "priorityGroup" in facts and facts["priorityGroup"]!=assessment.get("priorityGroup"):
+        for key in ("benefitHolder","sameRegistry","singleParentCertificate"):
+            assessment.pop(key,None)
+            deferred.discard(key)
+    deferred.difference_update(facts)
+    deferred.update(facts.get("deferredFields",[]))
+    values={k:v for k,v in facts.items() if k!="deferredFields"}
+    profile.update({k:v for k,v in values.items() if k not in SCOPED})
+    assessment.update({k:v for k,v in values.items() if k in SCOPED})
+    for old,key in scopes.get(rank,{}).items():
+        if old in values:
+            assessment[key]=values[old]
+            deferred.discard(key)
+        elif key in assessment:
+            assessment[old]=assessment[key]
+    if deferred:
+        assessment["deferredFields"]=sorted(deferred)
+    else:
+        assessment.pop("deferredFields",None)

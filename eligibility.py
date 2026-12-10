@@ -72,7 +72,10 @@ def youth_rules(page):
             ranks[rank]={"type":"income","scope":scope,"limits":limits,"assets":values}
     if not ranks: return None
     parents_may_own=any("부모가주택을소유한경우에도신청가능" in packed(r.text) for r in common)
-    return dict(age=age,graduateYears=job,ranks=ranks,groups=groups,parentsMayOwn=parents_may_own)
+    resident_rule=any("외국인은신청불가" in packed(r.text) and
+                      "재외국민거주자(재외국민주민등록신고자)에한하여신청가능" in packed(r.text) for r in common)
+    return dict(age=age,graduateYears=job,ranks=ranks,groups=groups,parentsMayOwn=parents_may_own,
+                residentRule=resident_rule)
 
 
 def rank_overview(rules, ranks=None):
@@ -152,76 +155,249 @@ def rank_answer(page,rules,ranks,profile):
     return answer(text,page)
 
 
-def youth_brief(page,rules,profile):
-    low,high=rules["age"]
-    age=whole_number(profile,"age")
-    marriage=profile.get("marriage")
-    home=profile.get("home")
-    text=[]
-    if age is not None and not low<=age<=high:
-        years=rules["graduateYears"]
-        text.append(f"공고일 기준 {age}세라면 {low}~{high}세 연령 요건을 벗어나요. 대학 재학생(입학·복학 예정 포함)이나 "
-                    f"고교·대학 등을 졸업·중퇴한 지 {years}년 이내인 미취업자는 각각 대학생·취업준비생 자격을 확인할 수 있어요.")
-        if "student" not in profile:
-            return answer(text,page,"student","대학교 재학 중이거나 입학·복학 예정이신가요?",("재학 중이에요","학생이 아니에요"))
-        if profile["student"]=="해당 없음":
-            if not profile.get("job"):
-                return answer(text,page,"job","공고일 기준 취업 상태는 어떻게 되시나요?",("미취업이에요","취업 중이에요"))
-            if profile["job"]!="미취업":
-                text.append("재학과 미취업 요건에 해당하지 않는다고 알려주셨어요.")
-                return answer(text,page)
-            text.append(f"미취업이라고 알려주셨어요. 졸업·중퇴 후 {years}년 이내인지 증빙도 필요해요.")
-    elif age is not None:
-        text.append(f"공고일 기준 {age}세라면 {low}~{high}세 청년 연령 요건에 해당해요.")
-    else:
-        text.append(f"청년 연령 경로는 공고일 기준 {low}~{high}세예요. 나이에 따라 대학생·취업준비생 경로도 있어요.")
+def calculation_guidance(page, candidates):
+    """Use the calculation section immediately following the eligibility table."""
+    for other in candidates:
+        if (other.target, other.attachment, other.page) != (page.target, page.attachment, page.page + 1):
+            continue
+        section = []
+        reading = False
+        for row in other.records:
+            line = packed(row.text)
+            if line.startswith("■"):
+                reading = line == "■소득·자산산정방법"
+            elif reading:
+                section.append(line)
+        guidance = {}
+        if any("소득=근로소득+사업소득+재산소득+기타소득" in line for line in section):
+            guidance["월평균소득"] = "근로소득 외에 사업·재산·기타소득도 포함해요."
+        if any("총자산가액=부동산가액+자동차가액+금융자산가액+기타자산가액-부채" in line for line in section):
+            guidance["총자산"] = "부동산·자동차·금융자산·기타자산을 합하고 부채를 뺀 금액이에요."
+        if any("검증대상가구원이보유하고있는자동차중가장높은차량가액기준" in line for line in section):
+            guidance["자동차가액"] = "심사 대상자가 보유한 차 중 가장 높은 한 대의 가액을 확인해요."
+        if guidance:
+            return other, guidance
+    return None, {}
 
-    if home=="주택 보유":
-        text.append("이 공고는 신청자 본인이 무주택이어야 해요. 말씀하신 주택의 공고일 기준 소유 판정을 확인해야 해요.")
-        return answer(text,page)
-    if marriage and marriage!="미혼":
-        text.append(f"이 공고는 공고일 기준 미혼 청년을 모집해요. 말씀하신 혼인 상태({marriage})가 이 기준에 해당하는지 확인이 필요해요.")
-        return answer(text,page)
-    if home=="무주택" and marriage=="미혼":
-        text.append("미혼이고 본인은 무주택이라고 알려주셨어요.")
-    elif marriage=="미혼":
-        text.append("미혼이라고 알려주셨어요. 이 공고는 본인 무주택도 확인해요.")
-    elif home=="무주택":
-        text.append("본인 무주택으로 알려주셨어요. 공고일에 미혼이어야 해요.")
-    else:
-        text.append("공고일에 미혼이고 신청자 본인이 무주택이어야 해요.")
-    if home!="무주택":
-        return answer(text,page,"home","본인 명의로 소유한 주택이 있으신가요?",("무주택이에요","본인 명의 주택이 있어요"))
-    if marriage!="미혼":
-        return answer(text,page,"marriage","공고일 기준 혼인 상태는 어떻게 되시나요?",("미혼","기혼","이혼","사별"))
-    if age is None:
-        return answer(text,page,"age","공고일 기준 만 나이가 어떻게 되시나요?")
 
-    rank=whole_number(profile,"rank")
-    family=whole_number(profile,"family")
-    if family and rank is None: text.append(f"알려주신 {family}인 가구만으로는 신청 순위가 정해지지 않아요.")
-    if rank in rules["ranks"] and rules["ranks"][rank]["type"]=="income":
-        return financial_step(page,rules,profile,rank,text)
-    groups={label:(r,details) for r,options in rules["groups"].items() for label,details in options.items()}
-    selected=profile.get("priorityGroup")
-    if selected in groups and (rank is None or rank==groups[selected][0]):
-        r,detail=groups[selected]
-        text.append(f"{r}순위의 {selected} 경로를 확인할 수 있어요.")
-        if "본인이름으로한부모가족증명서" in packed(detail):
-            text.append("본인 이름으로 한부모가족 증명서를 발급받을 수 있는지 확인해 주세요.")
-        elif "부모와동일주민등록표" in packed(detail):
-            text.append("부모의 자격으로 신청한다면 같은 주민등록표 요건과 분리 거주 예외도 확인해야 해요.")
-        return answer(text,page)
-    income_ranks=[r for r,s in rules["ranks"].items() if s["type"]=="income"]
-    if selected in ("해당 없음","모름") and (rank is None or rank not in income_ranks):
-        if selected=="모름": text.append("우선 자격에 해당하는지는 증명서를 확인해야 해요.")
-        text.append(rank_overview(rules,income_ranks))
-        return answer(text,page,"rank","소득·자산을 어느 순위 기준으로 먼저 확인할까요?",tuple(f"{r}순위" for r in income_ranks))
-    if (rank in rules["ranks"] and rules["ranks"][rank]["type"]=="status") or (profile.get("rankUnknown") is True and groups):
-        text.append(rank_overview(rules) if rank is None else f"{rank}순위는 해당 가구의 자격을 먼저 확인해요.")
-        return answer(text,page,"priorityGroup","해당하는 자격 유형이 있으신가요?",tuple(groups)+("해당 없음","모름"))
-    text.append(rank_overview(rules))
-    return answer(text,page,"rank","어느 순위의 자격을 먼저 확인해 볼까요?",tuple(f"{r}순위" for r in sorted(rules["ranks"]))+("순위를 잘 모르겠어요",))
+class YouthIntake:
+    """Build one question from the selected notice and the facts already supplied."""
+
+    def __init__(self, page, rules, profile, candidates):
+        self.page = page
+        self.rules = rules
+        self.profile = profile
+        self.deferred = set(profile.get("deferredFields") or ())
+        self.lines = []
+        self.missing = []
+        self.pending = None
+        self.calculation_page, self.calculation_notes = calculation_guidance(page, candidates)
+        self.cite_calculation = False
+
+    def ask(self, field, label, prompt, choices=()):
+        if field in self.deferred:
+            self.missing.append(label)
+            return False
+        options = tuple(choices)
+        if "모름" not in options:
+            options += ("모르겠어요",)
+        self.pending = (field, prompt, options)
+        return True
+
+    def response(self):
+        if self.pending:
+            if self.missing:
+                self.lines.append("미확인으로 둔 항목 · " + self.missing[-1])
+            result = answer(self.lines, self.page, *self.pending)
+        else:
+            if self.missing:
+                self.lines.append("미확인 항목 · " + ", ".join(dict.fromkeys(self.missing)))
+            result = answer(self.lines, self.page)
+        if self.cite_calculation:
+            result["sources"].append(self.calculation_page.citation())
+        return result
+
+    def common(self):
+        p = self.profile
+        age = whole_number(p, "age")
+        low, high = self.rules["age"]
+        if self.rules.get("residentRule") and p.get("residentStatus") in ("그 밖의 재외국민", "외국 국적자"):
+            self.lines.append("이 공고는 외국인은 신청할 수 없고, 재외국민은 주민등록신고한 거주자만 신청할 수 있어요.")
+            return False
+        if p.get("home") == "주택 보유":
+            self.lines.append("신청자 본인이 공고일에 무주택이어야 해요. 소유하신 주택이 공고의 주택 소유 판정기준에 해당하는지 확인해 주세요.")
+            return False
+        if p.get("marriage") and p["marriage"] != "미혼":
+            self.lines.append(f"이 공고의 공통 요건은 미혼이에요. 말씀하신 혼인 상태({p['marriage']})가 이 기준에 해당하는지 확인이 필요해요.")
+            return False
+        if age is not None and low <= age <= high:
+            self.lines.append(f"공고일 기준 {age}세라면 {low}~{high}세 청년 연령 요건에 해당해요.")
+        elif age is not None:
+            years = self.rules["graduateYears"]
+            self.lines.append(f"공고일 기준 {age}세라면 대학 재학생(입학·복학 예정 포함)이나 고교·대학 졸업·중퇴 후 {years}년 이내 미취업자 경로를 살펴봐요.")
+            student = p.get("student")
+            if not student and self.ask("student", "대학 재학·입학·복학 예정 여부", "대학교 재학 중이거나 입학·복학 예정이신가요?", ("재학 중이에요", "학생이 아니에요")):
+                return False
+            if student != "재학":
+                if not p.get("job") and self.ask("job", "취업 상태", "공고일 기준 취업 상태는 어떻게 되시나요?", ("미취업이에요", "취업 중이에요")):
+                    return False
+                recent = p.get("recentGraduate")
+                if p.get("job") != "취업" and recent is None and self.ask("recentGraduate", "졸업·중퇴 시점", f"공고일 기준 고등학교나 대학교를 졸업·중퇴한 지 {years}년 이내인가요?", ("예", "아니요")):
+                    return False
+                if p.get("job") == "미취업" and recent is True:
+                    self.lines.append("알려주신 취업 상태와 졸업·중퇴 시점은 취업준비생 요건에 해당해요.")
+                    if "대학 재학·입학·복학 예정 여부" in self.missing:
+                        self.missing.remove("대학 재학·입학·복학 예정 여부")
+                elif student == "해당 없음" and (p.get("job") == "취업" or recent is False):
+                    self.lines.append("입력한 내용에서는 청년 연령·대학생·취업준비생 요건에 해당하는 경로를 찾지 못했어요.")
+                    return False
+        if p.get("home") == "무주택" and p.get("marriage") == "미혼":
+            self.lines.append("미혼이고 본인은 무주택이라고 알려주셨어요.")
+        elif p.get("home") == "무주택":
+            self.lines.append("본인은 무주택이라고 알려주셨어요.")
+        elif not p.get("home"):
+            self.lines.append("공고일 기준 신청자 본인의 무주택 여부를 확인해요.")
+            if self.ask("home", "본인 무주택 여부", "본인 명의로 소유한 주택이 있으신가요?", ("무주택이에요", "본인 명의 주택이 있어요")):
+                return False
+        if not p.get("marriage") and self.ask("marriage", "혼인 상태", "공고일 기준 혼인 상태는 어떻게 되시나요?", ("미혼", "기혼", "이혼", "사별")):
+            return False
+        if age is None and self.ask("age", "공고일 만 나이와 적용 대상", "공고일 기준 만 나이가 어떻게 되시나요?"):
+            return False
+        return True
+
+    def priority(self, rank):
+        groups = self.rules["groups"].get(rank, {})
+        if not groups:
+            self.missing.append(f"{rank}순위 복지 자격 유형")
+            return False
+        selected = self.profile.get("priorityGroup")
+        if selected == "모름" or (not selected and "priorityGroup" in self.deferred):
+            self.missing.append(f"{rank}순위 복지 자격")
+            return False
+        if not selected:
+            labels = list(groups)
+            benefit = packed(groups.get("수급자 가구", ""))
+            if "생계·의료·주거급여" in benefit:
+                labels = ["생계·의료·주거급여 수급 가구" if key == "수급자 가구" else key for key in groups]
+            self.lines.append(f"{rank}순위는 복지 자격을 확인해요.")
+            question = ", ".join(labels) + " 중 해당하는 항목이 있나요?"
+            self.ask("priorityGroup", f"{rank}순위 복지 자격", question, (*groups, "해당 없음", "모름"))
+            return False
+        if selected == "해당 없음":
+            self.lines.append(f"{rank}순위 복지 자격에는 해당하지 않는다고 알려주셨어요.")
+            return False
+        detail = packed(groups.get(selected, ""))
+        if "본인이름으로한부모가족증명서" in detail:
+            cert = self.profile.get("singleParentCertificate")
+            if cert is None:
+                self.ask("singleParentCertificate", "본인 명의 한부모가족 증명서", "본인 이름으로 지원대상 한부모가족 증명서를 발급받을 수 있나요?", ("예", "아니요"))
+                return False
+            if not cert:
+                self.lines.append("지원대상 한부모가족 경로에는 본인 이름으로 발급되는 증명서가 필요해요.")
+                self.missing.append(f"다른 {rank}순위 복지 자격")
+                return False
+        elif "부모와동일주민등록표" in detail:
+            holder = self.profile.get("benefitHolder")
+            if holder not in ("본인", "부모"):
+                self.ask("benefitHolder", f"{selected} 자격 보유자", f"{selected} 자격이 본인에게 있나요, 부모님에게만 있나요?", ("본인", "부모"))
+                return False
+            if holder == "부모":
+                age = whole_number(self.profile, "age")
+                exception = re.search(r"(\d+)세미만.*?분리거주시에도신청가능", detail)
+                young = exception and age is not None and age < int(exception[1])
+                if young:
+                    self.lines.append(f"부모님 자격은 {exception[1]}세 미만이면 따로 거주해도 인정하는 예외가 있어요.")
+                else:
+                    same = self.profile.get("sameRegistry")
+                    if same is None:
+                        self.ask("sameRegistry", "자격이 있는 부모와 동일 주민등록표 등재 여부", "그 자격이 있는 부모님과 공고일에 같은 주민등록표에 올라 있었나요?", ("예", "아니요"))
+                        return False
+                    if not same:
+                        if exception and age is None:
+                            self.lines.append("부모님과 따로 사는 경우에는 공고일 나이에 따라 예외를 적용할 수 있어요.")
+                            self.missing.append(f"부모 분리거주 예외의 {exception[1]}세 미만 여부")
+                        else:
+                            self.lines.append("말씀하신 부모님 자격은 공고일에 같은 주민등록표에 있어야 한다는 조건에 맞지 않아요.")
+                        self.missing.append(f"다른 {rank}순위 복지 자격")
+                        return False
+        else:
+            self.missing.append(f"{rank}순위 {selected} 세부 요건")
+            return False
+        self.lines.append(f"입력하신 {selected} 조건은 {rank}순위의 복지 자격에 해당해요.")
+        return True
+
+    def financial(self, rank, rule, manual):
+        parent_scope = rule["scope"] == "본인과 부모"
+        prefix = "combined" if parent_scope else "own"
+        scope = "본인과 심사 대상 부모" if parent_scope else "본인"
+        count_key = "assessmentFamilySize" if manual else "combinedCount"
+        count = whole_number(self.profile, count_key) if parent_scope else 1
+        limits = rule["limits"]
+        limit = limits.get(count)
+        fields = [("Income", "assessmentMonthlyIncome", "월평균소득", limit),
+                  ("Assets", "assessmentAssets", "총자산", rule["assets"]["총자산"][0]),
+                  ("Car", "assessmentCar", "자동차가액", rule["assets"]["자동차"][0])]
+        values = []
+        for suffix, old_key, label, ceiling in fields:
+            field = old_key if manual else prefix + suffix
+            value = whole_number(self.profile, field)
+            if not manual and value is None and whole_number(self.profile, "combinedCount") == 1:
+                other = "own" if parent_scope else "combined"
+                value = whole_number(self.profile, other + suffix)
+            if value is not None and ceiling is not None and value > ceiling:
+                self.lines.append(f"{rank}순위의 {scope} {label} {value:,}원은 한도 {ceiling:,}원을 넘어요.")
+                return False
+            values.append((field, label, value, ceiling))
+        if parent_scope and count is None:
+            if self.ask(count_key, f"{rank}순위 심사 인원", "본인과 심사 대상 부모를 합하면 몇 명인가요?", tuple(f"{n}명" for n in sorted(limits))):
+                self.lines.append(f"{rank}순위는 함께 심사하는 인원에 따라 소득 한도가 달라요.")
+                return False
+        if count is not None and limit is None:
+            self.missing.append(f"{rank}순위 {count}인 소득 한도")
+        for field, label, value, ceiling in values:
+            if value is None and self.ask(field, f"{rank}순위 {scope} {label}", f"공고 기준 {scope}의 {label}을 원 단위로 알려주시겠어요?"):
+                if ceiling is not None:
+                    size = f" {count}인 기준" if label == "월평균소득" else ""
+                    self.lines.append(f"{rank}순위 {label} 한도는{size} {ceiling:,}원이에요.")
+                if label == "월평균소득" and self.profile.get("income") is not None:
+                    self.lines.append("연봉만으로는 공고에서 심사하는 월평균소득을 확정하기 어려워요.")
+                if label in self.calculation_notes:
+                    self.lines.append(self.calculation_notes[label])
+                    self.cite_calculation = True
+                return False
+        if limit is not None and all(value is not None for _, _, value, _ in values):
+            self.lines.append(f"{rank}순위는 입력하신 {scope}의 월평균소득·총자산·자동차가액이 모두 공고 기준 이내예요.")
+            return True
+        return False
+
+    def run(self):
+        if not self.common():
+            return self.response()
+        manual = whole_number(self.profile, "rank")
+        ranks = self.rules["ranks"]
+        for rank in ([manual] if manual in ranks else sorted(ranks)):
+            rule = ranks[rank]
+            if rule["type"] == "status":
+                matches = self.priority(rank)
+            else:
+                matches = self.financial(rank, rule, manual == rank)
+            if self.pending:
+                return self.response()
+            if matches:
+                break
+        if self.rules.get("residentRule") and not self.profile.get("residentStatus"):
+            self.lines.append("재외국민은 주민등록신고한 거주자에 한해 신청할 수 있어요.")
+            self.ask("residentStatus", "국적·재외국민 주민등록 여부", "공고일 기준으로 어떤 경우에 해당하시나요?",
+                     ("일반 내국인", "주민등록한 재외국민 거주자", "그 밖의 재외국민", "외국 국적자"))
+        elif self.rules.get("residentRule") and self.profile.get("residentStatus") in ("일반 내국인", "주민등록한 재외국민 거주자"):
+            self.lines.append("말씀하신 국적·등록 유형은 공고의 신청 범위에 해당해요.")
+        if not self.pending:
+            self.lines.append("최종 신청 자격은 공고일 기준 사실과 증빙으로 확인해 주세요.")
+        return self.response()
+
+
+def youth_brief(page, rules, profile, candidates=()):
+    return YouthIntake(page, rules, profile, candidates).run()
 
 
 def brief(c,nid,profile,candidates):
@@ -231,7 +407,7 @@ def brief(c,nid,profile,candidates):
     group_text=""
     for page in candidates:
         if rules:=youth_rules(page):
-            return youth_brief(page,rules,profile)
+            return youth_brief(page,rules,profile,candidates)
         if section:=route_section(page):
             age_limit,clauses=section
             evidence={r.key:(r.text,page) for r in clauses}
@@ -264,17 +440,33 @@ def brief(c,nid,profile,candidates):
     if single_page:
         text=["공고일 기준으로 신청자 본인이 무주택인지 확인하는 유형이 있어요. "
               "나머지 요건은 신청할 공급 유형에 따라 달라요."]
-        if not profile.get("home"):
-            return answer(text,single_page,"home","본인 명의로 소유한 주택이 있으신가요?",("무주택이에요","본인 명의 주택이 있어요"))
-        text.append("본인은 "+str(profile["home"])+"이라고 알려주셨어요. 해당 유형의 자격표도 확인해 주세요.")
+        if not profile.get("home") and "home" not in profile.get("deferredFields",()):
+            return answer(text,single_page,"home","본인 명의로 소유한 주택이 있으신가요?",("무주택이에요","본인 명의 주택이 있어요","모르겠어요"))
+        if profile.get("home"):
+            text.append("본인은 "+str(profile["home"])+"이라고 알려주셨어요.")
+        else:
+            text.append("신청자 본인의 공고일 주택 보유 여부는 아직 미확인이에요.")
+        text.append("다음으로 신청하려는 공급 유형의 자격표를 확인해야 해요.")
         return answer(text,single_page)
     if group_page:
         text=["공고의 무주택세대구성원 요건은 공고일 기준으로 신청자와 심사 대상 세대원이 소유한 주택을 함께 확인해요."]
         if "소득" in group_text and "자산" in group_text:
             text.append("소득과 자산도 심사 대상이에요.")
-        if not profile.get("home"):
-            return answer(text,group_page,"home","본인 명의로 소유한 주택이 있으신가요?",("무주택이에요","본인 명의 주택이 있어요"))
-        text.append(f"본인은 {profile['home']}이라고 알려주셨어요. 다른 심사 대상 세대원의 주택 보유 여부도 확인해 주세요.")
+        deferred=profile.get("deferredFields",())
+        if not profile.get("home") and "home" not in deferred:
+            return answer(text,group_page,"home","본인 명의로 소유한 주택이 있으신가요?",("무주택이에요","본인 명의 주택이 있어요","모르겠어요"))
+        if profile.get("home")=="주택 보유":
+            text.append("본인 명의 주택이 있다고 알려주셨어요. 공고일 기준 주택 소유 판정과 해당 공고의 예외 조건을 확인해야 해요.")
+            return answer(text,group_page)
+        if not profile.get("householdHome") and "householdHome" not in deferred:
+            return answer(text,group_page,"householdHome","본인을 포함해 공고일에 심사 대상 세대원 모두 무주택인가요?",
+                          ("세대원 모두 무주택","주택을 소유한 세대원 있음","모르겠어요"))
+        if profile.get("householdHome"):
+            text.append("세대의 주택 보유 여부 · "+profile["householdHome"])
+        else:
+            text.append("심사 대상 세대의 주택 보유 여부는 아직 미확인이에요.")
+        if not profile.get("home"): text.append("본인의 공고일 주택 보유 여부도 확인해야 해요.")
+        text.append("공급 유형별 요건은 해당 공고의 자격표를 별도로 확인해야 해요.")
         return answer(text,group_page)
     result=answer(["현재 확인한 조건만으로는 신청 자격을 판단하기 어려워요. "
                    "공고문의 신청 자격에서 원하는 공급 유형에 해당하는 요건을 확인해 주세요."],heading_page)

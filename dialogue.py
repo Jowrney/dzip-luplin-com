@@ -11,8 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from corpus import active
 from engine import catalog, consult, eligibility_brief, intent
-from followups import CHOICES, UNKNOWN, consume, merge, normalized, question_field, short_reply
-from profile import summary
+from followups import CHOICES, SCOPED, UNKNOWN, consume, merge, normalized, question_field, short_reply
+from profile import FIELDS, summary
 
 TTL=900
 
@@ -106,7 +106,13 @@ def question_buttons(s,answer):
     labels=list(choices) if follow else []
     s.update(follow=follow,pendingField=field if follow else None,
              choices=labels,ticket=token() if labels else None)
-    return [button(label,ticket=s["ticket"]) for label in labels]+[button("자세히"),button("다른 공고 찾기")]
+    return current_buttons(s)
+
+def current_buttons(s):
+    buttons=[button(label,ticket=s["ticket"]) for label in s.get("choices",[]) if s.get("ticket")]
+    if not s.get("follow") and s.get("assessment",{}).get("deferredFields"):
+        buttons.append(button("미확인 항목 다시 보기"))
+    return buttons+[button("자세히"),button("다른 공고 찾기")]
 
 def remember(s,question,answer,brief=False,source_title=""):
     from models import public_question
@@ -129,21 +135,32 @@ def eligibility_reply(s,clock,facts):
     a=eligibility_brief(s["id"],saved_profile(s),clock)
     lines=condition_lines(a["text"])
     previous=set(s.get("shownConditions",()))
-    update=[line for key,line in lines.items() if key not in previous]
+    update=[line for key,line in lines.items() if key not in previous] if a.get("followUp") else list(lines.values())
     s["shownConditions"]=list(lines)
-    if "family" in facts:
+    if facts.get("rankUnknown"):
+        update.insert(0,"지금 순위를 정하실 필요는 없어요. 알려주신 조건으로 해당할 수 있는 순위를 함께 확인해 볼게요.")
+    elif facts.get("priorityGroup")=="모름":
+        if not any("미확인" in line or "아직" in line or "보류" in line for line in update):
+            update.insert(0,"1순위 우선 자격은 미확인으로 두고, 지금 아는 조건부터 살펴볼게요.")
+    elif facts.get("deferredFields"):
+        if a.get("followUp") and not update:
+            name=FIELDS.get(facts["deferredFields"][0],"이 항목")
+            update.append(f"{name}은 나중에 확인해도 돼요.")
+    elif "family" in facts:
         update.insert(0,f"가구원 수를 {facts['family']}명으로 반영했어요.")
     elif any(k.startswith("assessment") for k in facts):
         update.insert(0,"반영한 조건 · "+summary(facts))
-    elif not update:
-        update.append("이 조건은 이미 반영되어 있어요.")
-    text=render({**a,"text":"\n".join(update)},active().notices[s["id"]]["title"])
+    elif not update and facts:
+        known=summary(facts)
+        if known: update.append(f"말씀하신 조건 · {known}")
+    title=active().notices[s["id"]]["title"]
+    text="\n\n".join(filter(None,("\n".join(update),a.get("followUp"),citations(a["sources"],title))))
     rank=s.get("assessment",{}).get("rank")
     topic=(f"{rank}순위 " if rank else "")+"신청 자격을 확인해 주세요."
     return reply(text,remember(s,topic,a,brief=True,source_title=active().notices[s["id"]]["title"]))
 
 def welcome():
-    return reply("어떤 집을 찾고 계세요? 나이, 사는 곳, 희망 지역을 알려주시면 공고를 찾아드릴게요.\n예) 36세 미혼, 서울에 살고 연봉 5천만 원이에요.",[button("서울 청년 매입임대")])
+    return reply("찾으시는 공고가 있으면 이름을 알려주세요. 추천을 원하시면 희망 지역과 만 나이를 알려주세요. 혼인 상태나 주택 보유 여부도 한 번에 적으셔도 돼요.\n\n공고를 고르면 그 공고의 자격을 확인하는 데 필요한 조건을 차례로 여쭤볼게요.",[button("서울 청년 매입임대")])
 
 def menus(s,clock,q,recommend):
     p=s["profile"]
@@ -153,7 +170,7 @@ def menus(s,clock,q,recommend):
     lookup=(str(p.get("region",""))+" "+("청년 " if 19<=p.get("age",0)<=39 else "")+"공공 임대주택 입주자 모집") if recommend else q
     data=catalog(lookup,p,recommend,clock,interactive=True)
     choices=data["results"][:3]
-    s.update(menu=token(),ids=[v["id"] for v in choices],id=None,ticket=None,pending=None,job=None,
+    s.update(menu=token(),ids=[v["id"] for v in choices],id=None,ticket=None,last=None,lastChoice=None,pending=None,job=None,
              follow=None,pendingField=None,assessment={},shownConditions=[],offer=None)
     if not choices: return reply("수집된 자료에서 이 조건에 맞는 공고를 찾지 못했습니다. 지역이나 주택 유형을 바꿔 보세요.",[button("다른 공고 찾기")])
     nums=["1️⃣","2️⃣","3️⃣"]
@@ -163,7 +180,8 @@ def menus(s,clock,q,recommend):
 def select(s,index,clock):
     c=active()
     n=c.notices[s["ids"][index-1]]
-    s.update(id=n["id"],menu=None,ticket=None,last=None,job=None,follow=None,pendingField=None,assessment={},offer=None)
+    s.update(id=n["id"],menu=None,ticket=None,last=None,lastChoice=None,job=None,follow=None,pendingField=None,
+             assessment=s.pop("prefill",{}),offer=None)
     for key in ("question","evidence"):
         s.pop(key,None)
     p=s["profile"]
@@ -176,7 +194,7 @@ def select(s,index,clock):
     if a["sources"]: schedule+="\n"+citations(a["sources"],n["title"])
     original=s.pop("original",None)
     topic=original or "이 공고의 신청 자격과 순위 요건을 확인해 주세요."
-    res=consult(n["id"],original,p,clock,interactive=True)[0] if original else eligibility_brief(n["id"],p,clock)
+    res=consult(n["id"],original,saved_profile(s),clock,interactive=True)[0] if original else eligibility_brief(n["id"],saved_profile(s),clock)
     sections=[heading,schedule]
     if p: sections.append("내 조건 · "+summary(p))
     sections.append(render(res,n["title"]))
@@ -209,17 +227,19 @@ def respond(store,uid,s,q,extra,clock):
     if "choiceMenu" in extra:
         if not choice or not s.get("menu") or extra["choiceMenu"]!=s["menu"]: return reply("이전 목록입니다. 현재 공고 선택을 유지합니다.",[button("다른 공고 찾기")])
     if "ticket" in extra:
-        if extra["ticket"] and extra["ticket"]==s.get("last"): return reply("이미 반영한 선택입니다.\n내 조건 · "+summary(p))
+        if (s.get("id") and extra["ticket"] and extra["ticket"]==s.get("last")
+                and (s.get("lastChoice") is None or s["lastChoice"]==q)):
+            return reply("이미 반영한 선택입니다."+("\n\n"+s["follow"] if s.get("follow") else ""),current_buttons(s))
         if not s.get("ticket") or extra["ticket"]!=s["ticket"] or q not in s.get("choices",[]):
             return reply("이전 상담의 버튼입니다. 현재 조건을 유지합니다.",[button("다른 공고 찾기")])
-        s["last"],s["ticket"]=s["ticket"],None
+        s["last"],s["lastChoice"],s["ticket"]=s["ticket"],q,None
         s.update(job=None,offer=None)
     if choice and s.get("ids") and s.get("menu") and int(choice[1])<=len(s["ids"]):
         return select(s,int(choice[1]),clock)
     if choice: return reply("목록을 다시 선택해 주세요.",[button("다른 공고 찾기")])
     if q in ("안녕","시작","도움말","웰컴","안녕하세요"): return welcome()
     if q=="다른 공고 찾기":
-        for k in ("id","job","last","ticket","menu","original","assessment","follow","pendingField","offer"): s.pop(k,None)
+        for k in ("id","job","last","lastChoice","ticket","menu","original","assessment","prefill","follow","pendingField","offer"): s.pop(k,None)
         if p: return menus(s,clock,"추천",True)
         return reply("찾으실 지역이나 공고 이름을 입력해 주세요.",[button("서울 청년 매입임대")])
     if q in ("AI 답변 받기","원문 근거 보기","분석 상태 확인") or "deep" in extra:
@@ -249,8 +269,14 @@ def respond(store,uid,s,q,extra,clock):
     if q in ("자세히","심층 분석","자세히 보기") and s.get("id"):
         s.update(offer=token(),job=None)
         s.setdefault("question","이 공고의 신청 자격과 예외를 확인해 주세요.")
-        return reply("심층 상담을 선택하면 Sol high에 공고 발췌와 질문 주제, 입력하신 나이·소득 등 상담에 필요한 조건을 보냅니다. 원하시는 방법을 선택해 주세요.",
+        return reply("AI 답변을 선택하면 Sol high에 공고 발췌·질문 주제와 입력한 자격 조건(나이, 우선 자격, 소득·자산 등)을 보냅니다. 원문 근거는 여기서 바로 확인할 수 있어요.",
                     [button(v,deep=s["offer"]) for v in ("AI 답변 받기","원문 근거 보기")])
+    if q in ("미확인 항목 다시 보기","자격 상담 계속","자격 확인 계속") and s.get("id"):
+        data=s.setdefault("assessment",{})
+        if q=="미확인 항목 다시 보기":
+            data.pop("deferredFields",None)
+            if data.get("priorityGroup")=="모름": data.pop("priorityGroup",None)
+        return eligibility_reply(s,clock,{})
     field=s.get("pendingField") or question_field(s.get("follow"))
     # A short answer to a completed or stale question cannot overwrite a known fact.
     if field and not s.get("pendingField") and field in saved_profile(s) and "ticket" not in extra:
@@ -262,6 +288,9 @@ def respond(store,uid,s,q,extra,clock):
         info.update(extract(q))
     assessment=s.setdefault("assessment",{})
     merge(p,assessment,info)
+    if not s.get("id") and info:
+        prefill=s.setdefault("prefill",{})
+        merge({},prefill,{k:v for k,v in info.items() if k in SCOPED and k not in ("rank","rankUnknown","deferredFields")})
     if s.get("pending")=="region" or "추천" in q or (info and not s.get("id")):
         return menus(s,clock,q,True)
     if not s.get("id"):
@@ -270,7 +299,7 @@ def respond(store,uid,s,q,extra,clock):
         if kind!="자격": s["original"]=q
         return menus(s,clock,q,False)
     if answered or (info and intent(q)=="자격" and not re.search("자격|조건|기준|서류|접수|재계약|가능|예외",q)):
-        if s.get("ticket"): s["last"]=s["ticket"]
+        if s.get("ticket"): s["last"],s["lastChoice"]=s["ticket"],q
         return eligibility_reply(s,clock,info)
     if short_reply(q):
         if field and normalized(q) in UNKNOWN:
@@ -283,4 +312,7 @@ def respond(store,uid,s,q,extra,clock):
                      [button("자세히"),button("다른 공고 찾기")])
     a,_=consult(s["id"],q,saved_profile(s),clock,interactive=True)
     s["shownConditions"]=[]
-    return reply(render(a),remember(s,q,a))
+    buttons=remember(s,q,a)
+    if not a.get("followUp") and (p or assessment):
+        buttons.insert(0,button("자격 상담 계속"))
+    return reply(render(a),buttons)
