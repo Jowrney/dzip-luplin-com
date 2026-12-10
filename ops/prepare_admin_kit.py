@@ -8,8 +8,11 @@ from pathlib import Path
 
 project=Path(os.environ["DZIP_DEPLOY_ROOT"]).resolve()
 root=project/"admin/DzipKit"
-data=Path(os.environ["DZIP_DATA_ROOT"]).resolve()
-minsync=Path(os.environ["DZIP_MINSYNC"]).resolve()
+runtime=project/"runtime"
+data=(runtime/"data").resolve(strict=True)
+minsync=(runtime/"bin/minsync.exe").resolve(strict=True)
+if not data.is_relative_to(runtime) or not minsync.is_relative_to(runtime):
+    raise ValueError("Expected a project-local runtime")
 if data.is_relative_to(root) or root.is_relative_to(data):
     raise ValueError("Administrative seed must be separate from the active data")
 if not project.exists() or root.resolve()!=root:
