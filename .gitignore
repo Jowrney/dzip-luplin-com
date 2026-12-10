@@ -1,5 +1,8 @@
 # 로컬 키트와 실행 상태
 .runtime/
+/runtime/
+/state/
+/probe-state/
 runtime-sdk/
 node_modules/
 __pycache__/

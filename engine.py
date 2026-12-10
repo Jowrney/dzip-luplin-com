@@ -84,6 +84,11 @@ def intent(q):
     if "서류" in q and re.search("언제|기간|일정|제출일|온라인|시각|시간|방법|장소",q): return "서류"
     if re.search("접수|마감|일정|신청처|신청.?방법|신청.?장소|청약.*언제|신청.*언제",q): return "신청"
     if re.search("소득|연봉|자산|자동차",q) and re.search(r"[1-9]\s*순위",q): return "순위"
+    plain=compact(q)
+    if (re.search(r"임대료|월세|보증금",plain) and
+            not re.search(r"전환|증액|감액|인상|갱신|재계약|납부|납입|수납|결제|자동이체|계좌|고지|반환|연체",plain) and
+            re.search(r"얼마|금액|시세|몇[퍼%]|(?:임대료|월세|보증금)(?:은|는)?[?!.]*$",plain)):
+        return "임대금액"
     return "자격"
 
 FACETS = {
@@ -94,12 +99,14 @@ FACETS = {
 }
 def pick_pages(c,nid,q,kind,deep=False,interactive=False):
     ds=searcher(c.gen)
-    simple = kind in STAGES or kind=="서류목록"
+    simple = kind in STAGES or kind in ("서류목록","임대금액")
     mode = "bm25" if simple or interactive else "hybrid"
     if kind in STAGES:
         add = {"신청":"모집일정 청약신청 신청접수 신청일시 신청방법 후순위", "서류":"온라인 대상자 서류제출 일정",
                "발표":"서류제출 대상자 발표 일정", "당첨":"예비자 순번 당첨자 발표 일정"}[kind]
         queries = [q+" "+add]
+    elif kind=="임대금액":
+        queries=[q+" 임대조건 시중 시세 임대보증금 월임대료 주택내역"]
     else:
         queries = [q]+FACETS.get(kind,[])
         if deep:
@@ -419,6 +426,33 @@ def related(pages,q,markers=(),limit=4):
     ranked.sort(key=lambda x:x[:3],reverse=True)
     return [(v[3],v[4]) for v in ranked[:limit]]
 
+MARKET_RENT=re.compile(r"시중\s*시세의?\s*\d+(?:\.\d+)?\s*%"
+                       r"\s*(?:\(임대보증금\s*[\d,.]+\s*만?\s*원\))?")
+
+def question_ranks(q):
+    groups=re.findall(r"(?<!\d)([1-9](?:\s*[,·ㆍ/와과]\s*[1-9])*)\s*순위",q)
+    return list(dict.fromkeys(int(d) for group in groups for d in re.findall(r"[1-9]",group)))
+
+def rent_terms(pages,diag,q):
+    """Read market-rate terms with their adjacent table headers."""
+    for page in pages:
+        for header,row in zip(page.records,page.records[1:]):
+            if (not row.cells or row.cells[0]!="임대조건" or header.cells[:1]!=("구분",)
+                    or header.section!=row.section or len(header.cells)!=len(row.cells)):
+                continue
+            terms=list(zip(header.cells[1:],row.cells[1:]))
+            if not terms or not all(MARKET_RENT.fullmatch(value) for _,value in terms):
+                continue
+            ranks=set(question_ranks(q))
+            if ranks and all("순위" in label for label,_ in terms):
+                terms=[(label,v) for label,v in terms if ranks.intersection(question_ranks(label))]
+                if not terms: return make_answer("공고의 임대조건 표에서 요청한 순위의 금액을 확인하지 못했어요.",[page],diag)
+            text=[f"{label} · {value}" for label,value in terms]
+            text.append("이 표에는 주택별 월 임대료가 원 단위로 나와 있지 않아요.")
+            if any("임대조건" in r.text and "주택내역" in r.text and "참조" in r.text for r in page.records):
+                text.append("원하는 주택의 금액은 공고에 안내된 첨부 ‘주택내역’에서 확인해 주세요.")
+            return make_answer("\n".join(text),[page],diag)
+
 def document_list(c,nid,q,pages,diag):
     """Keep document names with the audience assigned by the same table."""
     groups=["대학생","취업준비생","예비신혼부부","신혼부부","고령자","한부모","수급자","차상위","대리인"]
@@ -481,8 +515,7 @@ def general_eligibility(q):
 
 def detail_answer(pages,diag,q,profile):
     """Select a complete scoped table row or sentence that answers the requested topic."""
-    groups=re.findall(r"(?<!\d)([1-9](?:\s*[,·ㆍ/와과]\s*[1-9])*)\s*순위",q)
-    ranks=list(dict.fromkeys(int(d) for group in groups for d in re.findall(r"[1-9]",group)))
+    ranks=question_ranks(q)
     topics=[word for word in DETAIL_TOPICS if word in compact(q)]
     renewal=any(w in topics for w in ("재계약","갱신"))
     for page in pages:
@@ -555,6 +588,8 @@ def consult(nid,q,profile=None,clock=None,deep=False,interactive=False):
         result=stage(c,n,q,kind,pages,diag)
     elif kind=="서류목록":
         result=document_list(c,nid,q,pages,diag)
+    elif kind=="임대금액":
+        result=rent_terms(pages,diag,q) or detail_answer(pages,diag,q,profile)
     elif kind=="법령":
         basis,laws,ld=law_search(c,n,q,clock,interactive)
         text=f"게시일 {basis['posted']} · 원 공고일 {basis['basis'] or '미확인'}"

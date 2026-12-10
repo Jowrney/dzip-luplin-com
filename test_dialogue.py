@@ -11,6 +11,7 @@ import dialogue
 import models
 from acceptance import AT, SEOUL, buttons, msg
 from corpus import active
+from engine import intent
 
 
 CLOCK = datetime.fromisoformat(AT)
@@ -287,6 +288,19 @@ class DialogueTests(unittest.TestCase):
                 evidence_button = self.choice(offer, r"원문 근거")
                 self.restart()
                 self.assertEqual(msg(self.click(evidence_button)), verified)
+
+    def test_rent_amount_uses_the_ranked_terms_and_explains_the_missing_monthly_price(self):
+        self.open_seoul()
+        response = msg(self.chat("임대료는 얼마인가요?"))
+        self.assertRegex(response, r"1순위[^\n]*40%[^\n]*100\s*만\s*원")
+        self.assertRegex(response, r"2\s*[·ㆍ,]\s*3순위[^\n]*50%[^\n]*200\s*만\s*원")
+        self.assertIn("원 단위로 나와 있지", response)
+        self.assertIn("주택내역", response)
+        self.assertRegex(response, r"출처[^\n]*공고문 2쪽")
+        self.assertNotRegex(response, r"계좌번호|카드결제|21쪽")
+        for other in ("임대료 납부는 어디서?", "보증금 전환 금액은 얼마예요?"):
+            with self.subTest(question=other):
+                self.assertNotEqual(intent(other), intent("임대료는 얼마인가요?"))
 
 
 if __name__ == "__main__":
