@@ -1,43 +1,108 @@
-# dzip-luplin-com
+# 될집 Dzip
 
-AutoRAG 해커톤 프로젝트. [AutoRAG](https://github.com/Marker-Inc-Korea/AutoRAG) 0.3.x, Python 3.12, [uv](https://docs.astral.sh/uv/) 기반.
+[카카오톡 1:1 상담](https://pf.kakao.com/_xgFDeX/chat) · [운영 상담 화면](https://dzip.luplin.com/) · [로컬 상담 화면](http://127.0.0.1:8766/)
 
-## 시작하기
+시연용 첫 검색어는 **서울 청년 매입임대**입니다. 첫 공고를 선택해 **청약 접수 일정과 신청 방법은?**을 누르면 12월 14일 10시부터 16일 16시까지 인터넷 또는 LH청약플러스 앱으로 신청할 수 있다는 답을 받습니다. 답 아래의 출처를 누르면 공고문 PDF 5쪽이 열립니다. [서울 공고문 5쪽](http://127.0.0.1:8766/original/nb641ad68c354/1#page=5)
 
-```bash
-uv sync                 # .venv 생성 + 의존성 설치 (Python 3.12 자동 사용)
-cp .env.example .env    # OPENAI_API_KEY 입력
+화면의 자료 수집일은 **2026년 12월 8일**입니다. 접수 전·접수 중·마감 상태는 서버의 현재 한국 시각으로 판단합니다. 모집 시작일·마감일에는 검증된 원문 표의 시각을 함께 확인하고, 기관 행에 접수일이 부족한 공고도 원문 일정을 대조합니다. 인수 테스트는 같은 흐름에 12월 8일 정오를 주입합니다.
+
+## 기존 키트 연결과 실행
+
+Windows x64, Python 3.11 이상, Node.js 24와 npm을 사용합니다. 검증 환경은 Python 3.11.14, Node.js 24.4.0, npm 11.4.2입니다. 기존 `DzipKit`에 든 공고·법령, PDF, 검색 색인, 로컬 임베딩과 키트용 SDK를 사용합니다. 다음 명령은 체크아웃 루트의 PowerShell에서 실행합니다.
+
+```powershell
+$kitPath = Read-Host '기존 DzipKit 폴더 경로'
+$env:DZIP_KIT = (Resolve-Path -LiteralPath $kitPath).Path
+$env:DZIP_DATA_ROOT = Join-Path $env:DZIP_KIT 'data'
+$env:DZIP_PYTHON = (Get-Command python.exe).Source
+& $env:DZIP_PYTHON -B -X utf8 (Join-Path $env:DZIP_KIT 'prepare.py')
+if ($LASTEXITCODE -ne 0) { throw '키트 검사 실패' }
 ```
 
-## 폴더 구조
+기존 SDK 설치가 있으면 아래에서 `node_modules`의 상위 폴더(예: 키트의 `work` 또는 기존 서비스의 `runtime-sdk`)를 입력합니다. 새로 설치하려면 Enter를 누릅니다. 이 경우 키트의 `tools/sdk`에서 로컬 패키지와 잠금 파일을 복사해 설치합니다.
 
+```powershell
+$sdkRoot = Read-Host '기존 SDK 설치 폴더 (새로 설치하려면 Enter)'
+if (-not $sdkRoot) {
+    $sdkRoot = Join-Path $PWD 'runtime-sdk'
+    if (-not (Test-Path -LiteralPath $sdkRoot)) {
+        Copy-Item -LiteralPath (Join-Path $env:DZIP_KIT 'tools/sdk') -Destination $sdkRoot -Recurse
+    }
+}
+Push-Location -LiteralPath $sdkRoot
+try {
+    if (-not (Test-Path -LiteralPath 'node_modules/@autorag/librarian/dist/index.js')) {
+        npm.cmd ci --no-audit --no-fund --prefer-offline
+        if ($LASTEXITCODE -ne 0) { throw 'SDK 의존성 설치 실패' }
+    }
+    $env:AUTORAG_CHECKOUT = (Resolve-Path -LiteralPath 'node_modules/@autorag/librarian').Path
+    node (Join-Path $env:DZIP_KIT 'tools/verify-sdk.mjs')
+    if ($LASTEXITCODE -ne 0) { throw 'SDK 검색 검사 실패' }
+} finally {
+    Pop-Location
+}
+.\run.ps1 -DisableSol
 ```
-config/default.yaml   AutoRAG 파이프라인 설정 (BM25 ko_kiwi + Chroma + Hybrid, gpt-4o-mini)
-data/raw/             원본 문서 (PDF 등)
-data/parsed/          파싱 결과 parquet
-data/corpus/          corpus.parquet (청킹 결과)
-data/qa/              qa.parquet (평가용 QA)
-notebooks/            실험용 노트북
-projects/             AutoRAG trial 결과 (git 제외)
+
+키트 검사에서 `[4/4] PASS`, SDK 검사에서 `PASS · AutoRAGAgent · minsync-hybrid`와 `N005.md`를 확인할 수 있습니다. 자료 세대에는 공고 20건과 PDF 21개가 있고, 검색은 로컬 Qwen3 임베딩의 1,024차원 벡터를 사용합니다. 키트 세부 안내는 기존 키트 폴더의 `START-HERE.md`에 있습니다.
+
+## 시작과 재시작
+
+같은 PowerShell에서 `.\run.ps1`을 실행하면 서비스 주소가 표시됩니다. 기본 포트 8766이 사용 중이면 빈 포트를 선택합니다. 실제 주소는 출력 또는 `.runtime/listener.json`에서 확인합니다. 서비스 상태는 해당 주소의 `/health`에서 확인할 수 있습니다. 모델 설정을 바꾼 뒤에는 `.\run.ps1 -Restart`를, 로컬 검색 전용으로 재시작할 때는 `.\run.ps1 -Restart -DisableSol`을 실행합니다.
+
+## 모델과 카카오 설정
+
+| 기능 | 설정 이름 | 사용하는 시점 |
+|---|---|---|
+| Sol 심층 상담 | `HERMES_AGENT_ROOT`, `DZIP_ENABLE_SOL` | Hermes와 Codex가 설치되고 ChatGPT에 로그인한 Windows 계정으로 실행합니다. 읽기 전용 임시 세션에서 `gpt-6.2-sol`을 `high`로 호출합니다. |
+| Qwen 단독 또는 비교 | `QWEN_API_KEY`, `DZIP_QWEN_ENDPOINT`, `DZIP_QWEN_MODEL`, `DZIP_QWEN_THINKING` | 운영자가 지정한 호환 API와 허용 모델을 사용합니다. 기본 비교 모델은 `qwen4-max`입니다. 엔드포인트 설정값에 `/chat/completions`까지 포함합니다. |
+| 카카오 스킬 | `DZIP_SKILL_KEY`, `DZIP_BOT_ID` | 챗봇의 스킬 헤더 `X-Dzip-Skill-Key`와 대상 봇 ID로 요청을 인증합니다. 로컬 URL은 노트북용이며 채널 연결에는 외부 HTTPS 주소가 필요합니다. |
+| 선택 수집 | `DZIP_DATA_GO_KR_KEY`, `DZIP_LAW_OC` | 관리자가 별도로 LH·마이홈·법령 데이터를 갱신할 때 사용합니다. |
+| 자료와 상태 | `DZIP_KIT`, `DZIP_DATA_ROOT`, `AUTORAG_CHECKOUT`, `DZIP_STATE`, `DZIP_PORT` | 별도 데이터 세대, SDK 설치, 세션 DB 또는 수신 포트를 지정할 때 사용합니다. |
+
+Windows 자격 증명 관리자에 저장할 때 아래 명령을 **각 서비스가 실제로 필요한 경우에만** 사용하세요. 값은 실행 후 숨김 입력창에 입력합니다. 환경 변수로 주입한 값이 우선합니다. 실모델 비교를 선택하면 해당 공고 발췌, 상담 주제, 필요한 조건이 각 모델로 전송됩니다.
+
+```powershell
+python -B -X utf8 credentials.py Qwen
+python -B -X utf8 credentials.py SkillKey
+python -B -X utf8 credentials.py PublicDataPortal
+python -B -X utf8 credentials.py LawOpen
 ```
 
-`data/` 안의 파일과 `projects/`, `resources/`, `.env`는 git에 올라가지 않습니다.
+## 3분 시연
 
-## 파이프라인 최적화 실행
+| 경과 시간 | 화면에서 할 일 | 눈으로 확인할 것 |
+|---|---|---|
+| 0:00~0:40 | 서울 청년 매입임대 → 첫 공고 → 청약 접수 일정 → 출처 | 12월 14일 10시~16일 16시, LH청약플러스. PDF 5쪽과 대조합니다. |
+| 0:40~1:10 | 같은 공고에 온라인 서류제출은 언제예요? → 3순위는 누구 소득을 봐요? | 12월 21일 10시~23일 16시는 5쪽, 본인의 월평균소득 4,576,036원 이하는 3쪽입니다. |
+| 1:10~1:50 | 새 상담에서 36세 미혼 서울 거주 연봉 5000, 지역 관계없이 추천 → 1번 공고 | 거주지 서울·희망 지역 전국·연봉 5,000만 원이 유지됩니다. 다음 확인 질문을 살펴봅니다. |
+| 1:50~2:25 | 하남풍산3단지 국민임대 → 접수 일정과 후순위 조건은? | 12쪽에서 1순위·후순위 접수 날짜, 초과 시 중단 조건과 해당 마감일 17시 이후 공지를 대조합니다. |
+| 2:25~3:00 | 아래 검수 결과의 실모델 비교표를 엽니다. 현장 동의가 있으면 웹에서 심층 답변을 요청할 수 있습니다. | 같은 가상 질문에 두 모델이 확인필요로 답한 이유, 실제 원문 쪽, 토큰 수와 모델 응답 시간을 비교합니다. |
 
-```bash
-uv run autorag evaluate \
-  --config config/default.yaml \
-  --qa_data_path data/qa/qa.parquet \
-  --corpus_data_path data/corpus/corpus.parquet \
-  --project_dir projects
+## 인수 테스트와 소스
+
+```powershell
+python -B -X utf8 acceptance.py
 ```
 
-결과 확인:
+테스트는 한국 시간 2026년 12월 8일 정오를 주입하고, 임시 상태 폴더에 별도 HTTP 서버를 띄웁니다. 검색·답변·버튼·서버 재시작·모의 모델 오류를 검증합니다. 새 실행의 상세 결과는 상태 폴더의 `reports/acceptance.json`에 기록합니다. 기존 시연 결과는 [검수 결과표](reports/RESULTS.md)와 [공개용 실측 JSON](reports/acceptance.json)에서 확인할 수 있습니다.
 
-```bash
-uv run autorag dashboard --trial_dir projects/0
-```
+카카오톡에서 **될집 Dzip** 채널의 1:1 채팅을 열어 `36세 미혼, 서울 거주, 지역 관계없이 추천`을 보내세요. 1번 공고를 누른 뒤 `청약 접수 시작과 마감 시각, 신청 방법은?`을 물으면 됩니다. 12월 10일 14시 1~2분에 실제 PC 카카오톡 대화창에서 세 단계의 답과 5쪽 출처를 확인했습니다. 운영·테스트 스킬 주소는 [될집 HTTPS 스킬](https://dzip.luplin.com/kakao/skill)입니다. 이 주소는 카카오가 인증된 POST 요청을 보낼 때 사용합니다.
+
+운영 웹을 390×844 브라우저 뷰포트에서 열어 상담 입력창과 공고 목록에 가로 넘침이 없는지 확인했습니다. 최종 운영 서버에서 예열 후 HTTPS로 같은 접수 질문을 반복한 세 번의 중앙값은 0.599초입니다. [운영 배포·재시작·복구](ops/운영-배포.md) · [운영 지연 측정](ops/skill-benchmark.json)
+
+일반매각의 개인 자격 판정은 `python -B -X utf8 -m unittest -v test_decision.py`로 따로 검증할 수 있습니다. 원문의 완전한 개인 신청자격 절과 구조화된 기준일 사실을 함께 대조합니다. 3순위 소득처럼 일부 조건만 묻는 질문은 해당 사실·심사 기준과 후속 확인 질문을 제공합니다.
+
+관리자용 갱신 명령과 별도 개발 세대의 검증 방법을 제공합니다. 오프라인 회귀 검사는 합성 원문 1건을 새로 색인하고 기존 서울 공고를 재사용해 실제 세대 전환을 확인합니다. [공고·법령 갱신](README_UPDATE.md)
+
+| 경로 | 역할 |
+|---|---|
+| [server.py](server.py), [static/](static/) | 웹, PDF 원본, NDJSON 심층 응답과 카카오 HTTP 진입점 |
+| [retrieval.py](retrieval.py), [worker.mjs](worker.mjs) | 상주 Node.js 워커, 로컬 AutoRAG 하이브리드와 MinSync BM25 조회 |
+| [corpus.py](corpus.py), [engine.py](engine.py) | 공고·법령판, 무결성 검증, 표·근거·질문 연결 |
+| [decision.py](decision.py) | 일반매각 개인 신청자격의 독립적인 조건·출처 검증 |
+| [profile.py](profile.py), [dialogue.py](dialogue.py) | 명시된 조건, 공고 선택, 카카오 티켓과 SQLite 만료 |
+| [models.py](models.py), [credentials.py](credentials.py) | 모델별 동의·호출, 인용 검증, 자격 증명 읽기 |
 
 ## 공개 사이트 · 관리자 콘솔 (`app/`)
 
@@ -45,7 +110,7 @@ Python 표준 라이브러리만 쓰는 서버 하나가 공개 사이트(`/`), 
 
 ```bash
 python3 -B -X utf8 app/dzip_admin.py --set-password      # 관리자 비밀번호 (private/admin.json, git 제외)
-python3 -B -X utf8 app/dzip_site.py --port 8790 --web-sol # http://127.0.0.1:8790
+python3 -B -X utf8 app/dzip_site.py --port 8790 --web-sol # http://127.0.0.1:8790 (상담 서버 8766과 별도)
 ```
 
 ```
@@ -67,7 +132,48 @@ app/
 - **색인 데이터**: `DZIP_DATA_ROOT`(기본 `data/`)에 `active.json`과 `g/<세대>/notices.json`이 생기면 실제 세대를 읽습니다. 쪽 텍스트(`pages/<id>/physical.json`), 쪽 수(`receipts/<id>-pages.json`), 법령(`law/versions.json`)은 형식을 너그럽게 읽게 해 두었으니, 실제 형식이 다르면 `dzip_library.py`의 `_from_generation`, `pages`, `_laws`만 맞추면 됩니다.
 - 목업으로 도는 동안 관리자 상단 배지는 주황색 ‘목업 데이터’로 표시됩니다.
 
-## 선택 의존성
+## AutoRAG 평가 환경 (uv)
+
+[AutoRAG](https://github.com/Marker-Inc-Korea/AutoRAG) 0.3.x 파이프라인 최적화 실험용입니다. Python 3.12와 [uv](https://docs.astral.sh/uv/)를 씁니다. 위 상담 서버(Python 3.11, Node.js SDK)와는 따로 동작합니다.
+
+### 시작하기
+
+```bash
+uv sync                 # .venv 생성 + 의존성 설치 (Python 3.12 자동 사용)
+cp .env.example .env    # OPENAI_API_KEY 입력
+```
+
+### 폴더 구조
+
+```
+config/default.yaml   AutoRAG 파이프라인 설정 (BM25 ko_kiwi + Chroma + Hybrid, gpt-4o-mini)
+data/raw/             원본 문서 (PDF 등)
+data/parsed/          파싱 결과 parquet
+data/corpus/          corpus.parquet (청킹 결과)
+data/qa/              qa.parquet (평가용 QA)
+notebooks/            실험용 노트북
+projects/             AutoRAG trial 결과 (git 제외)
+```
+
+`data/` 안의 파일과 `projects/`, `resources/`, `.env`는 git에 올라가지 않습니다.
+
+### 파이프라인 최적화 실행
+
+```bash
+uv run autorag evaluate \
+  --config config/default.yaml \
+  --qa_data_path data/qa/qa.parquet \
+  --corpus_data_path data/corpus/corpus.parquet \
+  --project_dir projects
+```
+
+결과 확인:
+
+```bash
+uv run autorag dashboard --trial_dir projects/0
+```
+
+### 선택 의존성
 
 - PDF 등 문서 파싱: `uv add "autorag[parse]"` (용량 큼)
 - GPU 리랭커 등: `uv add "autorag[gpu]"`

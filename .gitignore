@@ -1,29 +1,58 @@
-# Python
+# 로컬 키트와 실행 상태
+.runtime/
+runtime-sdk/
+node_modules/
 __pycache__/
 *.py[cod]
+DzipKit/
+DzipDataDev/
+data/
+model-cache/
+page-index/
+
+# 자격 증명과 세션
+.env
+.env.*
+.auth/
+.codex/
+.ssh/
+*.key
+*.pem
+*.pfx
+*.dpapi
+*.ppk
+known_hosts
+previous-ingress-action.json
+admin-support.zip
+*.sqlite*
+*.db
+*.db-*
+*.log
+*.out
+*.err
+
+# 키트 배포물, 원문, 모델
+*.zip
+*.tgz
+*.pdf
+*.gguf
+*.safetensors
+*.onnx
+
+# AutoRAG 실험 환경 · 공개 사이트(app/)
+# Python
 .venv/
 *.egg-info/
 .pytest_cache/
 .ipynb_checkpoints/
-
 # Env / secrets
-.env
-.env.*
 !.env.example
-
 # AutoRAG outputs (trials, vector DB, resources)
 projects/
 resources/
-
-# Data (keep folder structure only)
-data/**/*
-!data/**/
-!data/**/.gitkeep
-
 # OS / IDE
 .DS_Store
 .idea/
 .vscode/
-
 # Secrets (admin password hash, skill key, tunnel)
 private/
