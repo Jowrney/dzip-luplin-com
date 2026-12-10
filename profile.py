@@ -19,12 +19,15 @@ INTAKE_OPTIONS = {
     "benefitHolder": ("본인", "부모"),
     "householdHome": ("세대원 모두 무주택", "주택을 소유한 세대원 있음"),
 }
-BOOL_FIELDS = {"recentGraduate", "sameRegistry", "singleParentCertificate"}
+CAR_OWNERSHIP = {"combinedCarOwned": "combinedCar", "ownCarOwned": "ownCar"}
+CAR_CHOICES = ("차량 없음", "차량 있음", "모르겠어요")
+BOOL_FIELDS = {"recentGraduate", "sameRegistry", "singleParentCertificate", *CAR_OWNERSHIP}
 INTAKE_LABELS = {
     **AMOUNT_LABELS, "combinedCount": "본인·심사 대상 부모 인원", "residentStatus": "국적·거주 구분",
     "benefitHolder": "급여·차상위 자격 보유자", "recentGraduate": "공고의 졸업·중퇴 기간 요건",
     "sameRegistry": "부모와 주민등록표 등재", "singleParentCertificate": "본인 명의 한부모가족증명서 발급",
     "householdHome": "심사 대상 세대의 주택 보유",
+    "combinedCarOwned": "본인·심사 대상 부모의 차량 보유", "ownCarOwned": "본인의 차량 보유",
 }
 FIELDS.update(INTAKE_LABELS)
 REGION = "(" + "|".join(REGIONS) + ")"

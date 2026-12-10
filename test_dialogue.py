@@ -205,6 +205,10 @@ class DialogueTests(DialogueFixture):
             self.assertNotIn(field, visited, msg(prompt))
             visited.add(field)
             self.assertNotIn(field, ("age", "home", "marriage", "income", "rank", "priorityGroup"))
+            if field in ("combinedCarOwned", "ownCarOwned"):
+                self.restart()
+                prompt = self.click(self.choice(prompt, r"^차량 있음$"))
+                continue
             if field == "residentStatus":
                 local = self.choice(prompt, r"일반\s*내국인")
                 self.restart()

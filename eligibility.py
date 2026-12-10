@@ -1,5 +1,6 @@
 """Short, evidence-scoped explanations for an applicant's next conversation turn."""
 import re
+from profile import CAR_CHOICES
 
 
 def packed(text):
@@ -9,6 +10,48 @@ def packed(text):
 def whole_number(profile, field):
     value=profile.get(field)
     return value if type(value) is int and value>=0 else None
+
+
+def vehicle_status(profile, prefix, rank, manual):
+    """Read known value and ownership only for the people in this assessment."""
+    key = prefix + "Car"
+    value = whole_number(profile, key)
+    if value is None and manual and profile.get("rank") in (None, rank):
+        value = whole_number(profile, "assessmentCar")
+    owned = profile.get(key + "Owned")
+    if type(owned) is not bool:
+        owned = None
+    other = "ownCar" if prefix == "combined" else "combinedCar"
+    other_owned = profile.get(other + "Owned")
+    count = whole_number(profile, "combinedCount")
+    if count is None and manual and rank == 2:
+        count = whole_number(profile, "assessmentFamilySize")
+    if count == 1:
+        if owned is None and type(other_owned) is bool:
+            owned = other_owned
+        if value is None and owned is not False:
+            other_value = whole_number(profile, other)
+            if other_value != 0 or owned is not True:
+                value = other_value
+    elif owned is None:
+        if prefix == "own" and other_owned is False:
+            owned = False
+        if prefix == "combined" and other_owned is True:
+            owned = True
+    return owned, 0 if value is None and owned is False else value
+
+
+def vehicle_question(prefix):
+    if prefix == "combined":
+        return "본인이나 심사 대상 부모님 명의의 차량이 한 대라도 있나요?"
+    return "본인 명의로 보유한 차량이 있나요?"
+
+
+def manual_value(profile, scoped, old_key, rank):
+    value = whole_number(profile, scoped)
+    if value is None and profile.get("rank") in (None, rank):
+        value = whole_number(profile, old_key)
+    return value
 
 
 def answer(text, page=None, field=None, question=None, choices=()):
@@ -97,7 +140,8 @@ def financial_step(page, rules, profile, rank, text):
     rule=rules["ranks"][rank]
     scope=rule["scope"]
     limits=rule["limits"]
-    household=whole_number(profile,"assessmentFamilySize")
+    prefix="own" if scope=="본인" else "combined"
+    household=manual_value(profile,"combinedCount","assessmentFamilySize",rank)
     if scope=="본인" and len(limits)==1:
         household=next(iter(limits))
     if household is None:
@@ -114,7 +158,17 @@ def financial_step(page, rules, profile, rank, text):
             ("assessmentAssets","총자산",assets["총자산"][0]),("assessmentCar","자동차가액",assets["자동차"][0])]
     checked=[]
     for field,name,ceiling in fields:
-        value=whole_number(profile,field)
+        suffix={"assessmentMonthlyIncome":"Income","assessmentAssets":"Assets","assessmentCar":"Car"}[field]
+        value=manual_value(profile,prefix+suffix,field,rank)
+        if field=="assessmentCar":
+            owned,value=vehicle_status(profile,prefix,rank,True)
+            ownership=prefix+"CarOwned"
+            deferred=profile.get("deferredFields") or ()
+            if value is None and (ownership in deferred or field in deferred or prefix+"Car" in deferred):
+                text.append(f"{scope}의 차량 조건은 아직 확인되지 않았어요.")
+                return answer(text,page)
+            if value is None and owned is None:
+                return answer(text,page,ownership,vehicle_question(prefix),CAR_CHOICES)
         if value is None:
             if checked:
                 text.append(f"입력하신 {checked[-1]}은 이 한도 이내예요.")
@@ -134,7 +188,7 @@ def rank_answer(page,rules,ranks,profile):
     if len(ranks)==1 and rules["ranks"][ranks[0]]["type"]=="income":
         rank=ranks[0]
         rule=rules["ranks"][rank]
-        if rule["scope"]=="본인" or whole_number(profile,"assessmentFamilySize") is not None:
+        if rule["scope"]=="본인" or manual_value(profile,"combinedCount","assessmentFamilySize",rank) is not None:
             return financial_step(page,rules,profile,rank,[])
     text=[]
     for rank in ranks:
@@ -199,7 +253,7 @@ class YouthIntake:
             self.missing.append(label)
             return False
         options = tuple(choices)
-        if "모름" not in options:
+        if "모름" not in options and "모르겠어요" not in options:
             options += ("모르겠어요",)
         self.pending = (field, prompt, options)
         return True
@@ -331,17 +385,20 @@ class YouthIntake:
         prefix = "combined" if parent_scope else "own"
         scope = "본인과 심사 대상 부모" if parent_scope else "본인"
         count_key = "assessmentFamilySize" if manual else "combinedCount"
-        count = whole_number(self.profile, count_key) if parent_scope else 1
+        count = (manual_value(self.profile, "combinedCount", count_key, rank) if manual else whole_number(self.profile, count_key)) if parent_scope else 1
         limits = rule["limits"]
         limit = limits.get(count)
         fields = [("Income", "assessmentMonthlyIncome", "월평균소득", limit),
                   ("Assets", "assessmentAssets", "총자산", rule["assets"]["총자산"][0]),
                   ("Car", "assessmentCar", "자동차가액", rule["assets"]["자동차"][0])]
         values = []
+        car_owned, car_value = vehicle_status(self.profile, prefix, rank, manual)
         for suffix, old_key, label, ceiling in fields:
             field = old_key if manual else prefix + suffix
-            value = whole_number(self.profile, field)
-            if not manual and value is None and whole_number(self.profile, "combinedCount") == 1:
+            value = manual_value(self.profile,prefix+suffix,field,rank) if manual else whole_number(self.profile,field)
+            if suffix == "Car":
+                value = car_value
+            elif not manual and value is None and whole_number(self.profile, "combinedCount") == 1:
                 other = "own" if parent_scope else "combined"
                 value = whole_number(self.profile, other + suffix)
             if value is not None and ceiling is not None and value > ceiling:
@@ -355,6 +412,14 @@ class YouthIntake:
         if count is not None and limit is None:
             self.missing.append(f"{rank}순위 {count}인 소득 한도")
         for field, label, value, ceiling in values:
+            if label == "자동차가액" and value is None and car_owned is None:
+                other = "ownCarOwned" if parent_scope else "combinedCarOwned"
+                if whole_number(self.profile, "combinedCount")==1 and other in self.deferred:
+                    self.missing.append(f"{rank}순위 {scope} 차량 보유 여부")
+                    continue
+                if self.ask(prefix+"CarOwned", f"{rank}순위 {scope} 차량 보유 여부", vehicle_question(prefix), CAR_CHOICES):
+                    return False
+                continue
             if value is None and self.ask(field, f"{rank}순위 {scope} {label}", f"공고 기준 {scope}의 {label}을 원 단위로 알려주시겠어요?"):
                 if ceiling is not None:
                     size = f" {count}인 기준" if label == "월평균소득" else ""

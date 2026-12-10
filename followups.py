@@ -2,7 +2,7 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-from profile import AMOUNT_LABELS, BOOL_FIELDS, FIELDS, INTAKE_LABELS, INTAKE_OPTIONS, compact_profile, extract
+from profile import AMOUNT_LABELS, BOOL_FIELDS, CAR_CHOICES, CAR_OWNERSHIP, FIELDS, INTAKE_LABELS, INTAKE_OPTIONS, compact_profile, extract
 from decision import APPLICANT, RESIDENCY
 
 # These answers depend on the selected notice and income assessment group.
@@ -19,6 +19,7 @@ CHOICES = {
     "job": ("미취업이에요", "취업 중이에요"),
     "applicantKind": APPLICANT,
     "registryResidencePeriod": RESIDENCY,
+    **dict.fromkeys(CAR_OWNERSHIP, CAR_CHOICES),
 }
 LEGACY_QUESTIONS = {
     "심사 대상 가구는 본인을 포함해 몇 명인가요?": "family",
@@ -91,8 +92,59 @@ def short_reply(text):
             or bool(re.fullmatch(r"[-+]?\d+(?:세|살|순위|명|분|인가구)?"+ENDING, token))
             or amount(token) is not None)
 
+def money_value(text, prompt):
+    value = amount(text)
+    if value is None and "원 단위" in prompt:
+        bare = bare_amount(text)
+        if bare is not None and (bare == 0 or bare >= UNITLESS_WON_THRESHOLD):
+            value = bare
+    return value
+
+CAR_FIELDS = {*CAR_OWNERSHIP, *CAR_OWNERSHIP.values(), "assessmentCar"}
+
+def car_scope_mismatch(field, text, prompt=""):
+    if field not in CAR_FIELDS or is_question(text):
+        return False
+    scope = CAR_OWNERSHIP.get(field) or scoped_money_field(field, prompt)
+    token = normalized(text)
+    if not scope or not re.search(r"차량|자동차|차(?:가|는|를|없|있)|가액|없|있", token):
+        return False
+    if re.match(JOINT, token):
+        return scope == "ownCar"
+    # An individual parent's or applicant's negative answer does not cover everyone.
+    if re.match(PARENT, token):
+        return True
+    return scope == "combinedCar" and bool(re.match(r"(?:저는|제가|제명의|본인|저만|제차)", token))
+
+def car_reply(field, text, prompt):
+    scoped = CAR_OWNERSHIP.get(field) or scoped_money_field(field, prompt)
+    owned = scoped + "Owned" if scoped else None
+    price = CAR_OWNERSHIP.get(field, field)
+    token = normalized(text)
+    if car_scope_mismatch(field, text, prompt):
+        return {}
+    if scoped == "combinedCar":
+        token = re.sub(r"^" + JOINT + r"(?:은|는|의|이|가)?(?:모두|다)?", "", token)
+    elif scoped == "ownCar":
+        token = re.sub(r"^(?:저는|제가|제|본인(?:은|의|만)?)", "", token)
+    token = re.sub(r"^(?:보유한|소유한|명의(?:의|로)?)", "", token)
+    declaration = re.fullmatch(r"(?:(?:차량|자동차|차)(?:이|가|은|는)?)?(없|있)(?:음|어요|습니다|다|어)?", token)
+    if declaration or (field in CAR_OWNERSHIP and token in YES | NO):
+        has_car = declaration[1] == "있" if declaration else token in YES
+        facts = {owned: has_car} if owned else {}
+        if not has_car:
+            facts[price] = 0
+        return facts
+    numeric = re.sub(r"^(?:차량|자동차|차)(?:의)?(?:가액|가격)(?:은|는|이)?", "", token)
+    value = money_value(numeric, prompt)
+    if value is not None and value > 0:
+        return {price: value, **({owned: True} if field in CAR_OWNERSHIP else {})}
+    return {}
+
 def parse_field(field, text, prompt=""):
     token = normalized(text)
+    if field in CAR_FIELDS:
+        return car_reply(field, text, prompt)
     if field in ("family", "assessmentFamilySize", "combinedCount"):
         if token in YES or token in NO: return {}
         match = PEOPLE.fullmatch(token)
@@ -155,14 +207,8 @@ def parse_field(field, text, prompt=""):
         for value in CHOICES[field]:
             if token==normalized(value): return {field:value}
     elif field in MONEY:
-        value = amount(text)
-        if value is None and "원 단위" in prompt:
-            bare = bare_amount(text)
-            if bare is not None and (bare == 0 or bare >= UNITLESS_WON_THRESHOLD):
-                value = bare
+        value = money_value(text, prompt)
         if value is None and token in {"없어요","없습니다","없음"}: value = 0
-        if field in ("assessmentCar","ownCar","combinedCar") and re.fullmatch(r"(?:자동차|차량|차)(?:가|는|은)?(?:없어요|없습니다|없음)",token):
-            value=0
         if value is not None: return {field:value}
     return {}
 
@@ -193,6 +239,9 @@ def stated_assessment(text):
         prefix="combined" if "부모" in who else "own"
         metric="Income" if "소득" in label else "Assets" if "자산" in label else "Car"
         value=0 if raw.startswith("없") else amount(raw.strip())
+        if metric=="Car" and value==0:
+            if not raw.startswith("없"): continue
+            result[prefix+"CarOwned"]=False
         if value is not None: result[prefix+metric]=value
     return result
 
@@ -259,7 +308,7 @@ def money_scope_mismatch(field, text, prompt=""):
 
 def consume(field, prompt, text):
     """Return explicit facts and whether the utterance answers a pending question."""
-    if is_question(text) or money_scope_mismatch(field, text, prompt):
+    if is_question(text) or car_scope_mismatch(field, text, prompt) or money_scope_mismatch(field, text, prompt):
         return {}, False
     token=normalized(text)
     if token in RANK_UNKNOWN:
@@ -278,7 +327,7 @@ def consume(field, prompt, text):
     if field=="householdHome" and direct:
         facts.pop("home",None)
     facts.update(direct)
-    return facts, bool(direct or field in facts or scoped_money_field(field, prompt) in facts)
+    return facts, bool(direct or field in facts or scoped_money_field(field, prompt) in facts or CAR_OWNERSHIP.get(field) in facts)
 
 def merge(profile, assessment, facts):
     rank_fields=("assessmentFamilySize","assessmentMonthlyIncome","assessmentAssets","assessmentCar")
@@ -298,7 +347,7 @@ def merge(profile, assessment, facts):
     rank=facts.get("rank",assessment.get("rank"))
     count=facts.get("combinedCount",facts.get("assessmentFamilySize") if rank==2 else None)
     if count is not None and "combinedCount" in assessment and count!=assessment["combinedCount"]:
-        for key in ("combinedIncome","combinedAssets","combinedCar"):
+        for key in ("combinedIncome","combinedAssets","combinedCar","combinedCarOwned"):
             assessment.pop(key,None)
             deferred.discard(key)
         if rank==2:
@@ -309,9 +358,36 @@ def merge(profile, assessment, facts):
         for key in ("benefitHolder","sameRegistry","singleParentCertificate"):
             assessment.pop(key,None)
             deferred.discard(key)
-    deferred.difference_update(facts)
-    deferred.update(facts.get("deferredFields",[]))
     values={k:v for k,v in facts.items() if k!="deferredFields"}
+    manual_car = scopes.get(rank, {}).get("assessmentCar")
+    if manual_car and "assessmentCar" in values:
+        values[manual_car] = values["assessmentCar"]
+    for owned, car in CAR_OWNERSHIP.items():
+        if values.get(owned) is False:
+            values[car] = 0
+        elif car in values and values[car] > 0:
+            values[owned] = True
+        elif values.get(owned) is True and assessment.get(car) == 0:
+            assessment.pop(car)
+            deferred.discard(car)
+            if car == manual_car:
+                assessment.pop("assessmentCar", None)
+                deferred.discard("assessmentCar")
+    # A later explicit answer may contradict an earlier answer about overlapping people.
+    for car, other in (("ownCar","combinedCar"), ("combinedCar","ownCar")):
+        current = values.get(car+"Owned")
+        previous = assessment.get(other+"Owned")
+        if previous is None and assessment.get(other, 0) > 0:
+            previous = True
+        same_people = (count if count is not None else assessment.get("combinedCount")) == 1
+        if type(current) is bool and type(previous) is bool and current != previous:
+            if same_people or (car=="ownCar" and current) or (car=="combinedCar" and not current):
+                assessment.pop(other, None)
+                assessment.pop(other+"Owned", None)
+                if other == manual_car:
+                    assessment.pop("assessmentCar", None)
+    deferred.difference_update(values)
+    deferred.update(facts.get("deferredFields",[]))
     profile.update({k:v for k,v in values.items() if k not in SCOPED})
     assessment.update({k:v for k,v in values.items() if k in SCOPED})
     for old,key in scopes.get(rank,{}).items():

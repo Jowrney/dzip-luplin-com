@@ -11,8 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from corpus import active
 from engine import catalog, consult, eligibility_brief, intent
-from followups import (CHOICES, MONEY, SCOPED, UNKNOWN, consume, corrected_monthly_income, merge,
-                       money_clarification, money_scope_mismatch, normalized, question_field, short_reply)
+from followups import (CHOICES, MONEY, SCOPED, UNKNOWN, car_scope_mismatch, consume, corrected_monthly_income,
+                       merge, money_clarification, money_scope_mismatch, normalized, question_field, short_reply)
 from profile import FIELDS, new_profile_facts, summary
 
 TTL=900
@@ -246,6 +246,9 @@ def eligibility_reply(s,clock,facts):
             update.append(f"{name}은 나중에 확인해도 돼요.")
     elif "family" in facts:
         update.insert(0,f"가구원 수를 {facts['family']}명으로 반영했어요.")
+    elif facts.get("combinedCarOwned") is False or facts.get("ownCarOwned") is False:
+        scope = "본인과 심사 대상 부모 모두" if "combinedCarOwned" in facts else "본인은"
+        update.insert(0, f"{scope} 차량이 없는 것으로 반영했어요.")
     elif any(k in MONEY for k in facts):
         confirmed = [f"{FIELDS[k]} {value:,}원" for k, value in facts.items() if k in MONEY]
         update.insert(0,"반영한 금액 · " + " / ".join(confirmed))
@@ -374,6 +377,9 @@ def respond(store,uid,s,q,extra,clock):
         if correction:
             merge(p, s.setdefault("assessment", {}), correction)
             return eligibility_reply(s, clock, correction)
+    if s.get("id") and car_scope_mismatch(field, q, s.get("follow") or ""):
+        scope = "본인과 심사 대상 부모 모두" if ("부모" in s["follow"] or field.startswith("combined")) else "본인"
+        return reply(f"이번에는 {scope}의 차량 보유 여부를 확인해요.\n\n" + s["follow"], current_buttons(s))
     if s.get("id") and field in MONEY:
         if money_scope_mismatch(field, q, s.get("follow") or ""):
             combined = field.startswith("combined") or (field.startswith("assessment") and "부모" in s["follow"])
