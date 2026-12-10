@@ -1,0 +1,288 @@
+{
+  "asOf": "2026-12-08T12:00:00+09:00",
+  "cases": [
+    {
+      "id": 1,
+      "input": "키트와 자연어 검색",
+      "expected": "두 검사 PASS, 현재 경로와 minsync-hybrid",
+      "actual": "파일·벡터·SDK 검사 통과. 앱 자연어 1위 및 읽을 수 있는 catalog 출처",
+      "source": "<DZIP_KIT>/data/g/9d948df6d0/pages/catalog/corpus/nb641ad68c354.md",
+      "passed": true
+    },
+    {
+      "id": 2,
+      "input": "서울 청년 매입임대 → 접수 시간·신청처",
+      "expected": "12월 14일 10시~16일 16시, 인터넷·앱, PDF 5쪽",
+      "actual": "청약신청 · 12월 14일(월) 10시  ~  12월 16일(수) 16시\n청년 매입임대는 인터넷(https://apply.lh.or.kr) 또는 모바일 앱(LH청약플러스)으로 신청 가능합니다. 청약신청 기간 중 24시간 신청이 가능합니다. (단, 시작일과 마감일 제외)",
+      "source": "/original/nb641ad68c354/1#page=5",
+      "passed": true
+    },
+    {
+      "id": 3,
+      "input": "온라인 서류제출은 언제예요?",
+      "expected": "12월 21일 10시~23일 16시, PDF 5쪽",
+      "actual": "대상자 서류제출 (온라인) · 12월 21일(월) 10시  ~  12월 23일(수) 16시\n• 대상자로 선정되신 분은 서류제출 기한 내 해당 서류를 제출하여야 하며, 미제출 시 당첨자 및 예비입주자 선정에서 제외됩니다. • 온라인 제출 : 시작일과 마감일 제외하고, 제출기간 중 24시간 제출이 가능합니다. (LH청약플러스→고객서비스→온라인 신청→온라인서류제출)",
+      "source": "[서울지역본부] 26년 4차 청년 매입임대주택 예비입주자 모집공고 공고문 5쪽",
+      "passed": true
+    },
+    {
+      "id": 4,
+      "input": "3순위는 누구 소득을 봐요?",
+      "expected": "본인 4,576,036원 이하, 3쪽, 전체 자격 보류",
+      "actual": "3순위는 본인의 월평균소득이 1인 기준 4,576,036원 이하여야 해요. 총자산 한도는 25,100만 원, 자동차가액 한도는 4,542만 원이에요. · 확인필요",
+      "source": "[서울지역본부] 26년 4차 청년 매입임대주택 예비입주자 모집공고 공고문 3쪽",
+      "passed": true
+    },
+    {
+      "id": 5,
+      "input": "하남풍산3단지 접수·후순위",
+      "expected": "1순위 15일, 2·3순위 16일 10~16시, 중단과 17시 공지",
+      "actual": "1순위 · 2026년 12월 15일(화) 10시  ~ 16시\n인터넷 모바일 현장 · 하남풍산3단지 주민공동시설 (관리소 옆)\n2,3순위 · 2026년 12월 16일(수) 10시  ~ 16시\n해당순위 접수 결과 신청자가 모집할 예비입주자수를 초과하는 때에는 후순위 접수는 받지 아니하며, 후순위 접수 여부는 해당순위 접수마감일 17:00 이후에 주택관리공단 홈페이지에 게시합니다.",
+      "source": "하남풍산3단지 국민임대 예비입주자 모집 공고문 12쪽",
+      "passed": true
+    },
+    {
+      "id": 6,
+      "input": "36세 미혼 서울 거주 연봉 5000, 지역 관계없이 추천 → 1번",
+      "expected": "전국, 연봉·거주 유지, 선택 요약, 질문 하나",
+      "actual": "1번 공고를 선택하셨어요.\n[서울지역본부] 26년 4차 청년 매입임대주택 예비입주자 모집공고\n\n📅 접수 전 · 청약신청 · 12월 14일(월) 10시 ~ 12월 16일(수) 16시\n출처 · 공고문 5쪽\n\n내 조건 · 36세 · 미혼 · 연봉 5,000만 원 · 거주지 서울 · 희망 지역 전국\n\n공고일 기준 36세라면 19~39세 청년 연령 요건에 해당해요.\n미혼이라고 알려주셨어요. 이 공고는 본인 무주택도 확인해요.\n\n출처 · 공고문 3쪽\n\n본인 명의로 소유한 주택이 있으신가요?",
+      "source": "카카오 로컬 웹훅, 실제 목록·선택 버튼",
+      "passed": true
+    },
+    {
+      "id": 7,
+      "input": "47세 미혼 서울 추천 → 특정 청년 공고의 별도 자격",
+      "expected": "일반 추천 청년 추정 없음. 재학·취업준비 경로",
+      "actual": "수집된 자료에서 이 조건에 맞는 공고를 찾지 못했습니다. 지역이나 주택 유형을 바꿔 보세요. / 공고일 기준 19~39세에 해당하지 않아도 대학 재학생(입학·복학 예정 포함)은 대학생 자격을 볼 수 있어요. 고교·대학 등을 졸업·중퇴한 지 2년 이내이고 미취업이면 취업준비생 경로가 있어요. 미혼·본인 무주택과 해당 순위의 요건도 충족해야 해요.",
+      "source": "[서울지역본부] 26년 4차 청년 매입임대주택 예비입주자 모집공고 공고문 3쪽",
+      "passed": true
+    },
+    {
+      "id": 8,
+      "input": "실제 버튼 → 재시작 → 클릭 → 중복 클릭",
+      "expected": "유효 티켓 복원 및 1회 적용",
+      "actual": "미혼이고 본인은 무주택이라고 알려주셨어요.\n1순위는 수급자 가구·지원대상 한부모가족·차상위계층 가구, 2순위는 본인과 부모의 소득·자산, 3순위는 본인의 소득·자산을 확인해요.\n\n출처 · 공고문 3쪽\n\n어느 순위의 자격을 먼저 확인해 볼까요? / 이미 반영한 선택입니다.\n내 조건 · 36세 · 미혼 · 연봉 5,000만 원 · 거주지 서울 · 희망 지역 전국 · 무주택",
+      "source": "재시작한 별도 HTTP 프로세스와 SQLite",
+      "passed": true
+    },
+    {
+      "id": 9,
+      "input": "공고 변경 → 옛 버튼, 다른 사용자 동시 질문, 만료",
+      "expected": "새 공고와 프로필 보전, 만료 후 재선택",
+      "actual": "공고 변경 후 옛 버튼 거절, 두 사용자 동시 응답 격리, TTL 경과 상태 및 이전 목록 거절",
+      "source": "로컬 웹훅 · 서버의 만료 시각 주입",
+      "passed": true
+    },
+    {
+      "id": 10,
+      "input": "정정공고 2건과 고흥도양 첨부 2개",
+      "expected": "원 공고일의 서로 다른 판, 두 파일의 물리 1쪽",
+      "actual": "게시일 2026-12-07 · 원 공고일 2026-08-19\n공공주택 특별법 시행규칙 [별표 5] 행복주택의 입주자 자격 및 거주기간(제17조제1항 및 제2항 관련) · 시행 2026-06-22 · 5쪽 · 제2호가목 · 공고문 25쪽 인용\n공공주택 특별법 시행규칙 제17조 · 시행 2026-06-22 · 제1항·제2항 · 별표5 관련 조문\n게시일 2026-12-02 · 원 공고일 2025-03-05\n주택공급에 관한 규칙 제53조 · 시행 2024-12-18 · 제10호 · 공고문 5쪽 인용\n주택공급에 관한 규칙 제4조 · 시행 2024-12-18 · 제1항·제3항 · 공고문 5쪽 인용\n주택공급에 관한 규칙 제27조 · 시행 2024-12-18 · 제5항 · 공고문 5쪽 인용\n고흥도양 통합공공임대(고령자복지주택) 최초 입주자모집(2026.12.03.공고) 고흥도양_통합공공임대주택(고령자복지주택)_공고문요약_최종.pdf 1쪽\n고흥도양 통합공공임대(고령자복지주택) 최초 입주자모집(2026.12.03.공고) 고흥도양_통합공공임대주택(고령자복지주택)_최초_입주자_모집공고(안)(2026.12.03.공고)_최종.pdf 1쪽",
+      "source": "periods.json · 해당 시행판 조문/별표 · 고흥도양 첨부 1·2 PDF",
+      "passed": true
+    },
+    {
+      "id": 11,
+      "input": "가짜 줄·다른 순위·금액·예외 누락 주입",
+      "expected": "거절 및 한 번 수정 후 확인필요",
+      "actual": "미제공 인용 / 다른 순위 인용 / 경로·필수요건 또는 예외 근거 누락 / 문구·금액·단위 불일치 · 수정 1회 후 확인필요",
+      "source": "[서울지역본부] 26년 4차 청년 매입임대주택 예비입주자 모집공고 공고문 3쪽",
+      "passed": true
+    },
+    {
+      "id": 12,
+      "input": "키 없는 서버 및 외부 단절·인증 오류",
+      "expected": "로컬 성공, 근거 보존, 부적절한 스킬 요청 거절",
+      "actual": "키 0개·외부 연결 실패 모의. 원문 우선 수신, 외부 모델 실패, 스킬 403/403·415·400",
+      "source": "격리 서버 /health, /api/deep NDJSON, /kakao/skill",
+      "passed": true
+    }
+  ],
+  "timing": {
+    "자연어 공고 검색": {
+      "first": {
+        "searchMs": 6305.5,
+        "firstEvidenceMs": 6449.2,
+        "arrivalMs": 6449.2,
+        "method": [
+          "minsync-hybrid"
+        ]
+      },
+      "repeatMedian": {
+        "searchMs": 2274.2,
+        "firstEvidenceMs": 2278.5,
+        "arrivalMs": 2278.5
+      },
+      "raw": [
+        {
+          "searchMs": 6305.5,
+          "firstEvidenceMs": 6449.2,
+          "arrivalMs": 6449.2,
+          "method": [
+            "minsync-hybrid"
+          ]
+        },
+        {
+          "searchMs": 7463.4,
+          "firstEvidenceMs": 7482.9,
+          "arrivalMs": 7482.9,
+          "method": [
+            "minsync-hybrid"
+          ]
+        },
+        {
+          "searchMs": 2274.2,
+          "firstEvidenceMs": 2278.5,
+          "arrivalMs": 2278.5,
+          "method": [
+            "minsync-hybrid"
+          ]
+        },
+        {
+          "searchMs": 2197.9,
+          "firstEvidenceMs": 2223.4,
+          "arrivalMs": 2223.4,
+          "method": [
+            "minsync-hybrid"
+          ]
+        }
+      ]
+    },
+    "선택 공고 청약 일정": {
+      "first": {
+        "searchMs": 106.0,
+        "firstEvidenceMs": 107.3,
+        "arrivalMs": 107.3,
+        "method": [
+          "minsync-bm25"
+        ]
+      },
+      "repeatMedian": {
+        "searchMs": 102.7,
+        "firstEvidenceMs": 111.3,
+        "arrivalMs": 111.3
+      },
+      "raw": [
+        {
+          "searchMs": 106.0,
+          "firstEvidenceMs": 107.3,
+          "arrivalMs": 107.3,
+          "method": [
+            "minsync-bm25"
+          ]
+        },
+        {
+          "searchMs": 124.4,
+          "firstEvidenceMs": 135.6,
+          "arrivalMs": 135.6,
+          "method": [
+            "minsync-bm25"
+          ]
+        },
+        {
+          "searchMs": 95.0,
+          "firstEvidenceMs": 111.3,
+          "arrivalMs": 111.3,
+          "method": [
+            "minsync-bm25"
+          ]
+        },
+        {
+          "searchMs": 102.7,
+          "firstEvidenceMs": 103.9,
+          "arrivalMs": 103.9,
+          "method": [
+            "minsync-bm25"
+          ]
+        }
+      ]
+    },
+    "선택 공고 3순위 소득": {
+      "first": {
+        "searchMs": 2997.0,
+        "firstEvidenceMs": 2998.3,
+        "arrivalMs": 2998.3,
+        "method": [
+          "minsync-hybrid"
+        ]
+      },
+      "repeatMedian": {
+        "searchMs": 3015.5,
+        "firstEvidenceMs": 3040.7,
+        "arrivalMs": 3040.7
+      },
+      "raw": [
+        {
+          "searchMs": 2997.0,
+          "firstEvidenceMs": 2998.3,
+          "arrivalMs": 2998.3,
+          "method": [
+            "minsync-hybrid"
+          ]
+        },
+        {
+          "searchMs": 2928.5,
+          "firstEvidenceMs": 2930.0,
+          "arrivalMs": 2930.0,
+          "method": [
+            "minsync-hybrid"
+          ]
+        },
+        {
+          "searchMs": 3015.5,
+          "firstEvidenceMs": 3040.7,
+          "arrivalMs": 3040.7,
+          "method": [
+            "minsync-hybrid"
+          ]
+        },
+        {
+          "searchMs": 4008.7,
+          "firstEvidenceMs": 4020.6,
+          "arrivalMs": 4020.6,
+          "method": [
+            "minsync-hybrid"
+          ]
+        }
+      ]
+    }
+  },
+  "retrieval": {
+    "01 자연어 목록 1위": true,
+    "02 청약 5쪽": true,
+    "03 서류제출 5쪽": true,
+    "04 소득표 3쪽": true,
+    "05 후순위 12쪽": true,
+    "07 별도 자격 근거": true,
+    "10 l20260819": true,
+    "10 l20250305": true
+  },
+  "kitChecks": [
+    [
+      "공용 설정 SHA-256 (전) None",
+      "AUTORAG_CONFIG=<TEMP_CONFIG>/config.json",
+      "[1/4] SHA-256 일치 · 6,782개 파일",
+      "[2/4] 인덱스 24개 · 경로 파일 0/48개 갱신 · <DZIP_KIT>/data/g/9d948df6d0",
+      "[3/4] 공고 20건 · PDF 21개 · 562쪽 · 하이브리드 21개 · 법령 BM25 3개 · Qwen/Qwen3-Embedding-0.6B 1024차원",
+      "  catalog · bm25 · 첫 결과 nb641ad68c354.md · 0.08초",
+      "  nb641ad68c354 · vector · 첫 결과 N005.md · 2.34초",
+      "  nb641ad68c354 · vector+bm25 · 첫 결과 N005.md · 2.34초",
+      "  laws · bm25 · 첫 결과 LAecd19268c055P3.md · 0.10초",
+      "[4/4] PASS · 검색 4종 통과 · 서울 공고 5쪽 확인 · 문서 재임베딩 없음",
+      "공용 설정 SHA-256 (후) None"
+    ],
+    [
+      "Shared config SHA256 (before) absent",
+      "AUTORAG_CONFIG=<TEMP_CONFIG>/config.json",
+      "(node:71636) ExperimentalWarning: SQLite is an experimental feature and might change at any time",
+      "(Use `node --trace-warnings ...` to show where the warning was created)",
+      "PASS · AutoRAGAgent · minsync-hybrid · <DZIP_KIT>/data/g/9d948df6d0/pages/nb641ad68c354/corpus/N005.md",
+      "Shared config SHA256 (after) absent"
+    ]
+  ],
+  "commonConfig": {
+    "before": null,
+    "after": null
+  },
+  "runAt": "2026-12-10T15:15:41.614000+09:00"
+}

@@ -8,10 +8,11 @@ $publicBase=if ($env:DZIP_PUBLIC_BASE) { $env:DZIP_PUBLIC_BASE.TrimEnd('/') } el
 $publicUri=[uri]$publicBase
 if ($publicUri.Scheme -ne 'https' -or $publicUri.UserInfo -or $publicUri.AbsolutePath -ne '/' -or $publicUri.Query -or $publicUri.Fragment) { throw 'Expected a public HTTPS origin' }
 if ($Base -notin @($localBase,$publicBase)) { throw 'Unexpected skill destination' }
+$keyFile=if ($env:DZIP_DEPLOY_ROOT) { Join-Path $env:DZIP_DEPLOY_ROOT 'runtime\private\skill.dpapi' } else { $env:DZIP_SKILL_DPAPI }
 $key=$env:DZIP_SKILL_KEY
-if (-not $key -and $env:DZIP_SKILL_DPAPI) {
+if (-not $key -and $keyFile -and (Test-Path -LiteralPath $keyFile -PathType Leaf)) {
     Add-Type -AssemblyName System.Security
-    $raw=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($env:DZIP_SKILL_DPAPI),$null,[Security.Cryptography.DataProtectionScope]::LocalMachine)
+    $raw=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($keyFile),$null,[Security.Cryptography.DataProtectionScope]::LocalMachine)
     try { $key=[Text.Encoding]::ASCII.GetString($raw) } finally { [Array]::Clear($raw,0,$raw.Length) }
 }
 if (-not $key -or -not $env:DZIP_BOT_ID) { throw 'Configure the skill key and bot ID for this destination' }

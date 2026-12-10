@@ -6,7 +6,7 @@
 
 서울 청년 매입임대 공고만 해도 2순위는 본인과 부모의 소득을 함께 보고, 3순위는 본인 소득을 봅니다. 청약을 접수하는 날과 대상자가 서류를 제출하는 날도 다릅니다. 신청자는 자신에게 적용되는 기준, 추가로 확인할 조건, 놓치면 안 되는 기한을 원문에서 하나씩 대조해야 합니다.
 
-[카카오톡 1:1 상담](https://pf.kakao.com/_xgFDeX/chat) · [운영 상담 화면](https://dzip.luplin.com/) · [로컬 상담 화면](http://127.0.0.1:8766/)
+[카카오톡 1:1 상담](https://pf.kakao.com/_xgFDeX/chat) · [운영 홈페이지](https://dzip.luplin.com/) · [운영 상담 화면](https://dzip.luplin.com/consult) · [로컬 상담 화면](http://127.0.0.1:8766/)
 
 [상담 흐름](#공공주택-상담-흐름) · [사용 모델과 동의](#사용-모델과-동의) · [AutoRAG 검색과 PDF 근거](#autorag-검색과-pdf-근거) · [Windows 실행](#기존-키트-연결과-실행)
 
@@ -131,7 +131,7 @@ python -B -X utf8 -m unittest -v test_decision test_dialogue
 python -B -X utf8 acceptance.py --report-dir (Join-Path $env:TEMP 'dzip-acceptance')
 ```
 
-테스트는 한국 시간 2026년 12월 8일 정오를 주입하고, 임시 상태 폴더에 별도 HTTP 서버를 띄웁니다. 검색·답변·버튼·서버 재시작·모의 모델 오류를 검증합니다. 위 명령은 임시 폴더의 `dzip-acceptance/acceptance.json`에 이번 결과를 기록합니다. `--report-dir`을 생략하면 상태 폴더의 `reports/acceptance.json`을 사용합니다. 기존 시연 결과는 [검수 결과표](reports/RESULTS.md)와 [공개용 실측 JSON](reports/acceptance.json)에서 확인할 수 있습니다.
+테스트는 한국 시간 2026년 12월 8일 정오를 주입하고, 임시 상태 폴더에 별도 HTTP 서버를 띄웁니다. 검색·답변·버튼·서버 재시작·모의 모델 오류를 검증합니다. 위 명령은 임시 폴더의 `dzip-acceptance/acceptance.json`에 이번 결과를 기록합니다. `--report-dir`을 생략하면 상태 폴더의 `reports/acceptance.json`을 사용합니다. 기존 시연 결과는 [검수 결과표](reports/RESULTS.md)와 [공개용 실측 JSON](reports/acceptance.json)에서 확인할 수 있습니다. 12월 10일 합성 사례의 [인수 테스트 12건](reports/2026-12-10-regression/acceptance.json), [판정·대화 회귀 21건](reports/2026-12-10-regression/regression.txt), [보증금 전환이율 응답과 로컬 지연 측정](reports/2026-12-10-regression/conversion-http.json)도 확인할 수 있습니다.
 
 카카오톡에서 **될집 Dzip** 채널의 1:1 채팅을 열어 `36세 미혼, 서울 거주, 지역 관계없이 추천`을 보내세요. 1번 공고를 누른 뒤 `청약 접수 시작과 마감 시각, 신청 방법은?`을 물으면 됩니다. 12월 10일 14시 1~2분에 실제 PC 카카오톡 대화창에서 세 단계의 답과 5쪽 출처를 확인했습니다. 운영·테스트 스킬 주소는 [될집 HTTPS 스킬](https://dzip.luplin.com/kakao/skill)입니다. 이 주소는 카카오가 인증된 POST 요청을 보낼 때 사용합니다.
 

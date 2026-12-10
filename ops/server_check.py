@@ -4,12 +4,14 @@ import json
 import os
 from pathlib import Path
 
-if os.environ.get("DZIP_KIT"):
-    root=Path(os.environ["DZIP_KIT"]).resolve()
+if os.environ.get("DZIP_DEPLOY_ROOT"):
+    root=Path(os.environ["DZIP_DEPLOY_ROOT"]).resolve()/"runtime"
+    data=root/"data"
+    sdk=root/"sdk"
 else:
-    root=Path(os.environ["DZIP_DEPLOY_ROOT"]).resolve()/"DzipKit"
-data=Path(os.environ.get("DZIP_DATA_ROOT") or root/"data").resolve()
-sdk=Path(os.environ["AUTORAG_CHECKOUT"]).resolve()
+    root=Path(os.environ["DZIP_KIT"]).resolve()
+    data=Path(os.environ.get("DZIP_DATA_ROOT") or root/"data").resolve()
+    sdk=Path(os.environ["AUTORAG_CHECKOUT"]).resolve()
 active=json.loads((data/"active.json").read_bytes())["generation"]
 gen=data/"g"/active
 format=json.loads((gen/"index-format.json").read_bytes())
