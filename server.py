@@ -87,8 +87,10 @@ class Handler(BaseHTTPRequestHandler):
             path=urlsplit(self.path).path
             c=active()
             if path=="/health":
+                from models import available
                 self.send(dict(status="ok",generation=c.gen.name,notices=len(c.notices),
-                               sol=self.server.sol_status,qwen=bool(os.environ.get("DZIP_QWEN_ENDPOINT") and secret("QWEN_API_KEY","Dzip/Qwen")),
+                               sol=self.server.sol_status,openai=available("openai") is None,
+                               qwen=available("qwen") is None,
                                skill=bool(self.server.skill_key and self.server.bot_id),
                                skillResponses=self.server.skill_responses))
             elif path=="/api/catalog":
@@ -178,9 +180,11 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(nid,str) or nid not in active().notices: return self.error(400,"공고를 먼저 선택해 주세요.")
             if path=="/api/deep":
                 if obj.get("consent") is not True: return self.error(403,"질문별 전송 동의가 필요합니다.")
-                from models import analyze, available
+                from models import MODEL_MODES, analyze, available
                 mode=obj.get("model","sol")
-                if mode not in ("sol","qwen","compare"): raise ValueError()
+                if not isinstance(mode,str) or mode not in MODEL_MODES: raise ValueError()
+                max_calls=obj.get("maxModelCalls",5)
+                if type(max_calls) is not int or not 1<=max_calls<=5: raise ValueError()
                 unavailable=available(mode)
                 if unavailable: return self.error(409,unavailable)
                 if not self.server.deep_slots.acquire(blocking=False):
@@ -188,8 +192,8 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     self.headers_for(200,"application/x-ndjson; charset=utf-8")
                     self.end_headers()
-                    for event in analyze(nid,q,p,clock(),mode):
-                        if event["event"]=="result" and any(m.get("model")=="gpt-6.2-sol" and m.get("generated") for m in event["models"]):
+                    for event in analyze(nid,q,p,clock(),mode,max_calls=max_calls):
+                        if event["event"]=="result" and any(m.get("provider")=="sol" and m.get("generated") for m in event["models"]):
                             self.server.sol_status={**self.server.sol_status,"answerGenerated":True,"status":"실제 답변 생성 확인"}
                         self.wfile.write(encoded(event)+b"\n")
                         self.wfile.flush()

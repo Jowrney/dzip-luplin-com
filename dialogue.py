@@ -15,6 +15,9 @@ from followups import CHOICES, SCOPED, UNKNOWN, consume, merge, normalized, ques
 from profile import FIELDS, summary
 
 TTL=900
+AI_CHOICES = {"OpenAI로 받기": "openai", "Qwen으로 받기": "qwen", "두 모델 비교": "api_compare"}
+AI_ACTIONS = {"AI 답변 받기", "원문 근거 보기", "분석 상태 확인", *AI_CHOICES}
+PROVIDERS = {"openai": "OpenAI", "qwen": "Qwen", "sol": "Sol"}
 
 def token():
     return secrets.token_urlsafe(14)
@@ -68,9 +71,15 @@ class Sessions:
     def start(self,uid,s,clock):
         from models import analyze
         key=(uid,s["id"],s["gen"],s["job"])
+        def generate():
+            for event in analyze(s["id"], s["question"], s["profile"], clock,
+                                 mode=s["jobMode"], max_calls=s["maxModelCalls"]):
+                if event["event"] == "result":
+                    return event["models"]
+            return []
         with self.jobs_lock:
             if key not in self.jobs:
-                future=self.pool.submit(lambda: list(analyze(s["id"],s["question"],s["profile"],clock))[-1]["models"][0])
+                future=self.pool.submit(generate)
                 self.jobs[key]=(future,time.time()+TTL)
         return key
 
@@ -90,14 +99,14 @@ def citations(sources,title=""):
     return "\n".join("출처 · "+name+(" "+"·".join(map(str,sorted(set(pages))))+"쪽" if pages else "")
                      for name,pages in grouped.items())
 
-def render(a,title=""):
+def render(a,title="",limit=1000):
     body=a["text"]
     if a.get("decision") in ("가능","불가"): body=a["decision"]+" · "+body
     footer="\n\n".join(filter(None,(citations(a.get("sources",[]),title),a.get("followUp"))))
-    if not footer: return body
-    budget=max(0,995-len(footer))
+    if not footer: return body[:limit]
+    budget=max(0,limit-2-len(footer))
     if len(body)>budget: body=body[:max(0,budget-1)].rstrip()+"…"
-    return body+"\n\n"+footer
+    return (body+"\n\n"+footer)[:limit]
 
 def question_buttons(s,answer):
     follow=answer.get("followUp")
@@ -127,6 +136,88 @@ def remember(s,question,answer,brief=False,source_title=""):
 
 def saved_profile(s):
     return {**s["profile"],**s.get("assessment",{})}
+
+
+def model_status(store, uid, s):
+    back = [button("원문 근거 보기", deep=s["offer"]), button("자세히")]
+    if not s.get("job"):
+        return reply("아직 요청한 AI 답변이 없어요.", back)
+    with store.jobs_lock:
+        job = store.jobs.get((uid, s["id"], s["gen"], s["job"]))
+    if not job:
+        return reply("이 분석의 조회 시간이 지났어요. ‘자세히’에서 새로 요청할 수 있어요.", back)
+    if not job[0].done():
+        return reply("공고문을 읽고 답변과 출처를 확인하고 있어요. 잠시 뒤 ‘분석 상태 확인’을 눌러 주세요.",
+                     [button("분석 상태 확인", deep=s["offer"]), back[0]])
+    try:
+        results = job[0].result()
+    except Exception:
+        results = []
+    title = active().notices[s["id"]]["title"]
+    sections = []
+    for result in results:
+        provider = PROVIDERS.get(result.get("provider"), "AI")
+        if result.get("text"):
+            model = result.get("model")
+            detail = f" · {model}" if model and model.casefold() != provider.casefold() else ""
+            sections.append(f"{provider}{detail}\n" + render(result, title, 435 if len(results) > 1 else 910))
+        else:
+            reason = result.get("status", "답변을 받지 못했어요.")
+            error = re.fullmatch(r".* API HTTP (\d{3})", reason)
+            if error:
+                reason = {"401": "API 키 인증에 실패했어요.", "403": "모델 접근 권한을 확인해야 해요.",
+                          "404": "설정한 모델을 찾을 수 없어요.", "429": "API 사용량 또는 요청 한도에 도달했어요."}.get(
+                              error[1], "모델 서비스가 요청을 처리하지 못했어요.")
+                reason += f" (HTTP {error[1]})"
+            sections.append(provider + " · " + reason)
+    if not any(result.get("text") for result in results):
+        sections = (sections or ["AI 연결에 실패했어요."]) + ["공고문에서 확인한 내용\n" + s.get("evidence", "")]
+    return reply("\n\n".join(sections), back)
+
+
+def deep_reply(store, uid, s, q, extra, clock):
+    if (q not in AI_ACTIONS or not s.get("id") or not s.get("offer")
+            or extra.get("deep") != s["offer"]):
+        return reply("이전 상담의 버튼이에요. 현재 공고에서 ‘자세히’를 다시 눌러 주세요.", [button("자세히")])
+    original = button("원문 근거 보기", deep=s["offer"])
+    if q == "원문 근거 보기":
+        evidence = s.get("evidence") if s.get("evidenceFor") == s["id"] else ""
+        if not evidence:
+            a = (eligibility_brief(s["id"], saved_profile(s), clock) if s.get("brief") else
+                 consult(s["id"], s["question"], saved_profile(s), clock, interactive=True)[0])
+            evidence = render(a)
+        return reply(evidence, [button("자세히"), button("다른 공고 찾기")])
+    if q == "분석 상태 확인":
+        return model_status(store, uid, s)
+    if q == "AI 답변 받기":
+        if s.get("job"):
+            return model_status(store, uid, s)
+        if not s.get("providerTicket"):
+            s["providerTicket"] = token()
+        choices = [button(label, deep=s["offer"], provider=mode, confirm=s["providerTicket"])
+                   for label, mode in AI_CHOICES.items()]
+        return reply("답변을 받을 곳을 골라 주세요. 버튼을 누르면 선택한 곳에 공고문 발췌, 질문 주제, 입력한 신청 조건(나이·소득·자산 등)을 보내요. "
+                     "‘두 모델 비교’는 OpenAI와 Qwen 양쪽에 같은 자료를 보내요.", choices + [original])
+    mode = AI_CHOICES[q]
+    if (not s.get("providerTicket") or extra.get("confirm") != s["providerTicket"]
+            or extra.get("provider") != mode):
+        return reply("현재 상담의 모델 선택 버튼을 다시 눌러 주세요.", [button("AI 답변 받기", deep=s["offer"]), original])
+    if s.get("job") and s.get("jobMode") != mode:
+        label = {"openai": "OpenAI", "qwen": "Qwen", "api_compare": "두 모델 비교"}.get(s.get("jobMode"), "이전 모델")
+        return reply(f"이 질문은 이미 ‘{label}’에 요청했어요. 먼저 결과를 확인해 주세요.",
+                     [button("분석 상태 확인", deep=s["offer"]), original, button("자세히")])
+    if not s.get("job"):
+        from models import available
+        limit = extra.get("maxModelCalls", 5)
+        if type(limit) is not int or not 1 <= limit <= 5:
+            return reply("요청 설정을 읽을 수 없어요. 모델 선택 버튼을 다시 눌러 주세요.",
+                         [button("AI 답변 받기", deep=s["offer"]), original])
+        if reason := available(mode):
+            return reply(reason + "\n\n공고문에서 확인한 내용\n" + s.get("evidence", ""),
+                         [original, button("AI 답변 받기", deep=s["offer"])])
+        s.update(job=token(), jobMode=mode, maxModelCalls=limit)
+        store.start(uid, dict(s, profile=saved_profile(s)), clock)
+    return model_status(store, uid, s)
 
 def condition_lines(text):
     return {hashlib.sha256(line.encode()).hexdigest()[:20]:line for line in text.splitlines() if line.strip()}
@@ -242,34 +333,17 @@ def respond(store,uid,s,q,extra,clock):
         for k in ("id","job","last","lastChoice","ticket","menu","original","assessment","prefill","follow","pendingField","offer"): s.pop(k,None)
         if p: return menus(s,clock,"추천",True)
         return reply("찾으실 지역이나 공고 이름을 입력해 주세요.",[button("서울 청년 매입임대")])
-    if q in ("AI 답변 받기","원문 근거 보기","분석 상태 확인") or "deep" in extra:
-        if (q not in ("AI 답변 받기","원문 근거 보기","분석 상태 확인") or not s.get("id")
-                or not s.get("offer") or extra.get("deep")!=s["offer"]):
-            return reply("심층 상담을 다시 선택해 주세요.")
-        from models import available
-        if q=="원문 근거 보기":
-            if s.get("evidenceFor")==s["id"] and s.get("evidence"):
-                return reply(s["evidence"],[button("자세히"),button("다른 공고 찾기")])
-            a=(eligibility_brief(s["id"],saved_profile(s),clock) if s.get("brief") else
-               consult(s["id"],s["question"],saved_profile(s),clock,interactive=True)[0])
-            return reply(render(a),[button("자세히"),button("다른 공고 찾기")])
-        if reason:=available("sol"): return reply(reason)
-        if not s.get("job"):
-            if q=="분석 상태 확인": return reply("진행 중인 분석이 없습니다.")
-            s["job"]=token()
-            store.start(uid,dict(s,profile=saved_profile(s)),clock)
-        key=(uid,s["id"],s["gen"],s["job"])
-        with store.jobs_lock: job=store.jobs.get(key)
-        if not job: return reply("분석이 만료되었습니다. 자세히를 다시 요청해 주세요.")
-        if job[0].done():
-            try: result=job[0].result()
-            except Exception: result={"status":"모델 연결 실패"}
-            return reply("Sol high 답변\n\n"+render(result) if result.get("text") else result["status"]+" · 앞서 확인한 원문을 참고해 주세요.")
-        return reply("심층 답변을 작성 중입니다.\n"+s.get("evidence",""),[button("분석 상태 확인",deep=s["offer"])])
+    if q in AI_ACTIONS or "deep" in extra:
+        return deep_reply(store, uid, s, q, extra, clock)
     if q in ("자세히","심층 분석","자세히 보기") and s.get("id"):
-        s.update(offer=token(),job=None)
+        if s.get("job"):
+            with store.jobs_lock:
+                job = store.jobs.get((uid, s["id"], s["gen"], s["job"]))
+            if job and not job[0].done():
+                return model_status(store, uid, s)
+        s.update(offer=token(),providerTicket=None,job=None,jobMode=None)
         s.setdefault("question","이 공고의 신청 자격과 예외를 확인해 주세요.")
-        return reply("AI 답변을 선택하면 Sol high에 공고 발췌·질문 주제와 입력한 자격 조건(나이, 우선 자격, 소득·자산 등)을 보냅니다. 원문 근거는 여기서 바로 확인할 수 있어요.",
+        return reply("공고문에서 확인한 내용을 다시 보거나 OpenAI·Qwen에 추가 설명을 요청할 수 있어요. ‘AI 답변 받기’를 누르면 모델을 선택할 수 있어요.",
                     [button(v,deep=s["offer"]) for v in ("AI 답변 받기","원문 근거 보기")])
     if q in ("미확인 항목 다시 보기","자격 상담 계속","자격 확인 계속") and s.get("id"):
         data=s.setdefault("assessment",{})

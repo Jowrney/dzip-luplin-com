@@ -25,8 +25,12 @@
 | 경로 | 모델과 역할 | 실행 조건 |
 |---|---|---|
 | 기본 검색·상담 | 로컬 `Qwen3-Embedding-0.6B`가 하이브리드 검색용 1,024차원 벡터를 만듭니다. 일정·순위·자격 답변은 검색한 원문 표와 규칙에서 조합합니다. | 준비된 키트와 SDK가 있으면 외부 모델 키 없이 로컬 웹에서 시연할 수 있습니다. 카카오 채널은 HTTPS 연결이 필요합니다. |
-| 선택형 심층 상담 | `gpt-6.2-sol`이 Hermes·Codex 읽기 전용 세션에서 `high`로 근거를 검토합니다. | 운영자가 활성화하고 로그인한 환경에서 사용합니다. 웹은 질문별 전송 동의를 받고, 카카오는 안내 뒤 **AI 답변 받기**를 선택할 때 호출합니다. **원문 근거 보기**는 로컬 답변을 보여줍니다. |
-| 선택형 비교 | 웹에서 Qwen 단독 또는 Sol·Qwen 비교를 선택할 수 있습니다. Qwen의 기본 생성 모델은 `qwen4-max`입니다. | Qwen용 키와 HTTPS 엔드포인트를 설정하고 전송에 동의해야 합니다. 공고 발췌, 질문에서 추린 상담 주제와 구조화한 조건을 선택한 모델에 전달합니다. |
+| 카카오 AI 답변 | OpenAI Responses API의 `gpt-6.2-sol`(`high`)과 Qwen API의 `qwen4-max`가 AutoRAG에서 찾은 근거로 답합니다. | **자세히 → AI 답변 받기**에서 보낼 자료를 확인합니다. **OpenAI로 받기**, **Qwen으로 받기**, **두 모델 비교** 중 하나를 누르면 선택한 제공자에게 공고 발췌, 질문 주제와 입력한 신청 조건을 보냅니다. |
+| 웹 심층 상담 | Hermes·Codex의 읽기 전용 `gpt-6.2-sol`(`high`) 세션과 Qwen을 사용할 수 있습니다. | 질문별 전송에 동의한 뒤 Sol, Qwen 또는 두 모델 비교를 선택합니다. |
+
+카카오에서 **원문 근거 보기**를 누르면 로컬에서 확인한 답을 바로 볼 수 있습니다. 모델에 요청한 뒤에는 **분석 상태 확인**을 눌러 결과와 출처를 받습니다. 같은 버튼을 두 번 눌러도 한 건으로 처리합니다.
+
+카카오 비교는 같은 공고 발췌·질문 주제·신청 조건을 OpenAI API와 Qwen API에 보냅니다. `maxModelCalls`는 한 질문에 제공자마다 허용할 호출 횟수입니다. 1~5의 정수를 받으며 기본값은 5입니다. 비교에서 1을 주면 각 제공자를 최대 한 번씩 호출합니다.
 
 심층 답변도 인용한 원문 줄, 순위, 금액을 검증합니다. 수정 요청 후에도 검증에 실패하면 판정을 보류합니다. [모델 호출과 인용 검사](models.py) · [웹 동의 처리](server.py) · [카카오 동의 처리](dialogue.py)
 
@@ -97,8 +101,9 @@ Invoke-RestMethod "$base/health" | Select-Object status, generation, notices
 
 | 기능 | 설정 이름 | 사용하는 시점 |
 |---|---|---|
-| Sol 심층 상담 | `HERMES_AGENT_ROOT`, `DZIP_ENABLE_SOL` | Hermes와 Codex가 설치되고 ChatGPT에 로그인한 Windows 계정으로 실행합니다. 읽기 전용 임시 세션에서 `gpt-6.2-sol`을 `high`로 호출합니다. |
-| Qwen 단독 또는 비교 | `QWEN_API_KEY`, `DZIP_QWEN_ENDPOINT`, `DZIP_QWEN_MODEL`, `DZIP_QWEN_THINKING` | 운영자가 지정한 호환 API와 허용 모델을 사용합니다. 기본 비교 모델은 `qwen4-max`입니다. 엔드포인트 설정값에 `/chat/completions`까지 포함합니다. |
+| 웹 Sol 심층 상담 | `HERMES_AGENT_ROOT`, `DZIP_ENABLE_SOL` | Hermes와 Codex가 설치되고 ChatGPT에 로그인한 Windows 계정으로 실행합니다. 읽기 전용 임시 세션에서 `gpt-6.2-sol`을 `high`로 호출합니다. |
+| 카카오 OpenAI API | `OPENAI_API_KEY`, `DZIP_OPENAI_MODEL`, `DZIP_OPENAI_REASONING_EFFORT` | 모델 접근 권한이 있는 프로젝트 키로 Responses API를 호출합니다. 기본 모델은 `gpt-6.2-sol`, 추론 수준은 `high`입니다. |
+| Qwen 단독 또는 비교 | `QWEN_API_KEY`, `DZIP_QWEN_ENDPOINT` 또는 `DZIP_QWEN_BASE_URL`, `DZIP_QWEN_MODEL`, `DZIP_QWEN_THINKING` | 운영자가 지정한 호환 API와 허용 모델을 사용합니다. 기본 비교 모델은 `qwen4-max`입니다. HTTPS 전체 주소는 `/chat/completions`까지 포함합니다. 기본 주소만 지정하면 이 경로를 덧붙입니다. |
 | 카카오 스킬 | `DZIP_SKILL_KEY`, `DZIP_BOT_ID` | 챗봇의 스킬 헤더 `X-Dzip-Skill-Key`와 대상 봇 ID로 요청을 인증합니다. 로컬 URL은 노트북용이며 채널 연결에는 외부 HTTPS 주소가 필요합니다. |
 | 선택 수집 | `DZIP_DATA_GO_KR_KEY`, `DZIP_LAW_OC` | 관리자가 별도로 LH·마이홈·법령 데이터를 갱신할 때 사용합니다. |
 | 자료와 상태 | `DZIP_KIT`, `DZIP_DATA_ROOT`, `AUTORAG_CHECKOUT`, `DZIP_STATE`, `DZIP_PORT` | 별도 데이터 세대, SDK 설치, 세션 DB 또는 수신 포트를 지정할 때 사용합니다. |
@@ -106,11 +111,15 @@ Invoke-RestMethod "$base/health" | Select-Object status, generation, notices
 Windows 자격 증명 관리자에 저장할 때 아래 명령을 **각 서비스가 실제로 필요한 경우에만** 사용하세요. 값은 실행 후 숨김 입력창에 입력합니다. 환경 변수로 주입한 값이 우선합니다. 실모델 비교를 선택하면 해당 공고 발췌, 상담 주제, 필요한 조건이 각 모델로 전송됩니다.
 
 ```powershell
+python -B -X utf8 credentials.py OpenAI
 python -B -X utf8 credentials.py Qwen
+python -B -X utf8 credentials.py QwenEndpoint
 python -B -X utf8 credentials.py SkillKey
 python -B -X utf8 credentials.py PublicDataPortal
 python -B -X utf8 credentials.py LawOpen
 ```
+
+예약 작업에서 별도로 보호한 제공자 키를 읽을 때는 서비스 계정에 `DZIP_PROVIDER_KEYS_DIR`를 설정합니다. 이 디렉터리를 지정하면 환경 변수에 없는 제공자 키는 그 안의 Windows DPAPI 파일에서 읽습니다. Qwen 주소는 환경 변수 또는 위의 `QwenEndpoint` 숨김 입력으로 설정합니다. [키 조회 순서](credentials.py)
 
 ## 3분 시연
 
@@ -140,6 +149,8 @@ python -B -X utf8 acceptance.py --report-dir (Join-Path $env:TEMP 'dzip-acceptan
 카카오톡에서 **될집 Dzip** 채널의 1:1 채팅을 열어 `36세 미혼, 서울 거주, 지역 관계없이 추천`을 보내세요. 1번 공고를 누른 뒤 `청약 접수 시작과 마감 시각, 신청 방법은?`을 물으면 됩니다. 12월 10일 14시 1~2분에 실제 PC 카카오톡 대화창에서 세 단계의 답과 5쪽 출처를 확인했습니다. 운영·테스트 스킬 주소는 [될집 HTTPS 스킬](https://dzip.luplin.com/kakao/skill)입니다. 이 주소는 카카오가 인증된 POST 요청을 보낼 때 사용합니다.
 
 운영 웹을 390×844 브라우저 뷰포트에서 열어 상담 입력창과 공고 목록에 가로 넘침이 없는지 확인했습니다. 최종 운영 서버에서 예열 후 HTTPS로 같은 접수 질문을 반복한 세 번의 중앙값은 0.599초입니다. [운영 배포·재시작·복구](ops/운영-배포.md) · [운영 지연 측정](ops/skill-benchmark.json)
+
+카카오 모델 선택과 OpenAI API 응답 검증은 `python -B -X utf8 -m unittest -v test_kakao_models test_openai_provider`로 재현합니다. 합성 키와 모의 HTTP 응답으로 전송 동의, 중복 버튼, 호출 상한, 비교 중 한쪽 오류와 원문 근거 보존을 확인합니다.
 
 일반매각의 개인 자격 판정은 `python -B -X utf8 -m unittest -v test_decision.py`로 따로 검증할 수 있습니다. 원문의 완전한 개인 신청자격 절과 구조화된 기준일 사실을 함께 대조합니다. 3순위 소득처럼 일부 조건만 묻는 질문은 해당 사실·심사 기준과 후속 확인 질문을 제공합니다.
 

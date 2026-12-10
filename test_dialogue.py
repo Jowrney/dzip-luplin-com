@@ -25,15 +25,16 @@ LEGACY_CHOICES = {HOME_PROMPT: ["무주택이에요", "본인 명의 주택이 �
 PROFILE = {"age": 34, "marriage": "미혼", "income": 4320, "home": "무주택"}
 
 
-class DialogueTests(unittest.TestCase):
+class DialogueFixture(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="dzip-dialogue-")))
         # sqlite3 releases statement-cache cycles on collection, before Windows unlinks the DB.
         self.addCleanup(gc.collect)
         self.restart()
         self.enterContext(patch.object(models, "available", return_value=None))
-        outcome = {"text": "가상 모델의 테스트 응답입니다.", "sources": [], "decision": "확인필요"}
-        self.model = self.enterContext(patch.object(models, "analyze", return_value=[{"models": [outcome]}]))
+        outcome = {"text": "가상 모델의 테스트 응답입니다.", "sources": [], "decision": "확인필요",
+                   "status": "검증 완료", "provider": "openai", "model": "fixture-model"}
+        self.model = self.enterContext(patch.object(models, "analyze", return_value=[{"event": "result", "models": [outcome]}]))
         self.sol = self.enterContext(patch.object(models, "Sol", side_effect=AssertionError("external Sol call")))
         self.qwen = self.enterContext(patch.object(models, "Qwen", side_effect=AssertionError("external Qwen call")))
         self.expected_model_calls = 0
@@ -94,6 +95,7 @@ class DialogueTests(unittest.TestCase):
         self.assertLessEqual(text.count("?"), 1, text)
         self.assertNotRegex(text, r"재계약자격|병역의무|예비입주자로 선정된 자가 계약순번")
 
+class DialogueTests(DialogueFixture):
     def test_youth_home_button_advances_to_relevant_condition(self):
         selected = self.open_seoul()
         home = self.choice(selected, r"^무주택이에요$")
@@ -390,7 +392,8 @@ class DialogueTests(unittest.TestCase):
         chosen = self.open_seoul()
         confirmation = self.click(self.choice(chosen, r"^무주택이에요$"))
         offer = self.click(self.choice(confirmation, r"자세히|심층"))
-        consent = self.choice(offer, r"AI 답변")
+        provider_menu = self.click(self.choice(offer, r"AI 답변"))
+        consent = self.choice(provider_menu, r"^OpenAI(?!.*(?:비교|Qwen))")
         self.chat("처음부터")
         self.click(consent)
         self.assertFalse(self.state().get("job"))
@@ -401,9 +404,6 @@ class DialogueTests(unittest.TestCase):
         confirmed = self.click(self.choice(selected, r"^무주택이에요$"))
         detail = self.choice(confirmed, r"자세히|심층")
         offer = self.click(detail)
-        self.assertRegex(msg(offer), r"전송|보내|보냅")
-        self.assertIn("Sol", msg(offer))
-        self.assertRegex(msg(offer), r"조건|소득|프로필")
         evidence = self.choice(offer, r"원문 근거")
         local = self.click(evidence)
         self.assertIn("출처", msg(local))
@@ -419,12 +419,18 @@ class DialogueTests(unittest.TestCase):
         self.assertNotEqual(fresh_consent["extra"], consent["extra"])
         self.click(consent)
         self.model.assert_not_called()
+        selection = self.click(fresh_consent)
+        notice = msg(offer) + " " + msg(selection)
+        self.assertRegex(notice, r"전송|보내|보냅")
+        self.assertRegex(notice, r"조건|소득|프로필")
+        self.model.assert_not_called()
+        provider = self.choice(selection, r"^OpenAI(?!.*(?:비교|Qwen))")
         self.expected_model_calls = 1
-        self.click(fresh_consent)
+        self.click(provider)
         # Wait for the real session job, which runs only the local analysis double.
         for future, _ in self.store.jobs.values():
             future.result(timeout=3)
-        self.click(fresh_consent)
+        self.click(provider)
         self.model.assert_called_once()
         self.assertEqual(self.model.call_args.args[0], SEOUL)
 
