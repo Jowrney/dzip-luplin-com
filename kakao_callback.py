@@ -3,14 +3,15 @@ import json
 import re
 import time
 from http.client import HTTPException, HTTPSConnection
-from urllib.parse import urlsplit
+from urllib.parse import unquote_to_bytes, urlsplit
 
 
 CALLBACK_TTL = 300
 CALLBACK_HOST = "bot-api.kakao.com"
-_SEGMENT = r"[A-Za-z0-9_-]+"
-_TOKEN = r"[A-Za-z0-9_~.=-]+"
-_CALLBACK_PATH = re.compile(rf"(?:/v1/bots/{_SEGMENT}/callbacks?(?:/{_TOKEN})?|/callback/{_TOKEN})")
+_PCHAR = re.compile(r"(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[A-Fa-f0-9]{2})+")
+_QUERY = re.compile(r"(?:[A-Za-z0-9_~.=&+/-]|%[A-Fa-f0-9]{2})+")
+_CONTROL = re.compile(rb"[\x00-\x1f\x7f\\]")
+_ESCAPE = re.compile(rb"%[A-Fa-f0-9]{2}")
 # These names classify authenticated inputs only; valid_callback_url controls delivery.
 _KAKAO_SUFFIXES = ("kakao.com", "kakaoi.ai", "kakaocdn.net")
 _SERVICE_WORDS = frozenset(("bot", "bots", "api", "talk", "kapi", "cb", "callback", "chatbot", "skill",
@@ -68,12 +69,37 @@ def valid_callback_url(value):
         return False
     if target.scheme != "https" or target.netloc.lower() not in (CALLBACK_HOST, CALLBACK_HOST + ":443"):
         return False
-    if not _CALLBACK_PATH.fullmatch(target.path):
+    # The path is sent exactly as supplied. Decode only for inspecting controls and dot segments.
+    parts = target.path.split("/")
+    if len(parts)>1 and not parts[-1]:
+        parts.pop()
+        trailing = True
+    else:
+        trailing = False
+    if len(parts)==3 and parts[:2]==["","callback"]:
+        segments=[parts[2]]
+    elif len(parts) in (5,6) and parts[:3]==["","v1","bots"] and parts[4] in ("callback","callbacks"):
+        if len(parts)==5 and (trailing or not target.query):
+            return False
+        segments=[parts[3], *parts[5:]]
+    else:
         return False
-    if target.query and not re.fullmatch(r"[A-Za-z0-9_~.=&%+/-]+", target.query):
+    if not all(_PCHAR.fullmatch(part) and clean_encoded(part, path=True) for part in segments):
         return False
-    token = target.path.rsplit("/", 1)[-1]
-    return bool(target.query) if token in ("callback", "callbacks") else token not in (".", "..")
+    return not target.query or bool(_QUERY.fullmatch(target.query) and clean_encoded(target.query, path=False))
+
+
+def clean_encoded(value, *, path):
+    current = value.encode("ascii")
+    # Ordinary opaque identifiers can contain an escaped slash, plus or padding.
+    # Reject separators around dot segments even if an intermediary decodes twice.
+    for _ in range(4):
+        if _CONTROL.search(current) or (path and any(p in (b".", b"..") for p in current.split(b"/"))):
+            return False
+        if not _ESCAPE.search(current):
+            return True
+        current = unquote_to_bytes(current)
+    return False
 
 
 def send_callback(url, skill_response, deadline):
