@@ -1,5 +1,5 @@
 // 될집 Dzip — 관리자 설정 화면: AI 모델 · AutoRAG · 자동 갱신
-import { h, api, num, copy, toast } from './common.js?v=3';
+import { h, api, num, copy, toast } from './common.js?v=4';
 
 const MODE_LABEL = { sol: 'Sol', qwen: 'Qwen', compare: '둘 다 비교', off: '끄기' };
 

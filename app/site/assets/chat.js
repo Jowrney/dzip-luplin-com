@@ -1,5 +1,5 @@
 // 될집 Dzip — 카카오톡 모양 웹 테스트 채팅 위젯
-import { h, api, icon } from './common.js?v=3';
+import { h, api, icon } from './common.js?v=4';
 
 const POLL_LABEL = '답변 확인';
 const POLL_LABELS = [POLL_LABEL, '분석 상태 확인']; // 목업 · 운영 엔진

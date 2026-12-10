@@ -1,7 +1,7 @@
 // 될집 Dzip — 관리자 콘솔
-import { $, h, api, num, ago, copy, icon, docButtons, docChips } from './common.js?v=3';
-import { render } from './chat.js?v=6';
-import { viewModels, viewAutorag, viewUpdates } from './admin-settings.js?v=2';
+import { $, h, api, num, ago, copy, icon, docButtons, docChips } from './common.js?v=4';
+import { render } from './chat.js?v=7';
+import { viewModels, viewAutorag, viewUpdates } from './admin-settings.js?v=3';
 
 const MENU = [
   { path: '#/', label: '대시보드', icon: 'home' },

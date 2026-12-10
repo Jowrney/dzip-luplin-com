@@ -8,8 +8,10 @@ dict를 받으므로, 실제 세대 파일 형식이 달라지면 이 파일의 
 
 from __future__ import annotations
 
+import html
 import json
 import os
+import re
 import threading
 from pathlib import Path
 
@@ -46,6 +48,18 @@ def _date(value: str) -> str:
     if len(digits) >= 8:
         return f"{digits[:4]}.{digits[4:6]}.{digits[6:8]}"
     return str(value or "")
+
+
+def _plain(text: str) -> str:
+    """추출본(마크다운·HTML 표)을 화면에 그대로 읽히는 글로 바꿉니다. 표는 칸을 ' | '로 잇습니다."""
+    text = re.sub(r"(?i)<br\s*/?>", " ", text)
+    text = re.sub(r"(?i)</t[dh]>\s*", " | ", text)
+    text = re.sub(r"(?i)</tr>\s*", "\n", text)
+    text = re.sub(r"(?i)</?table[^>]*>", "\n", text)
+    text = html.unescape(re.sub(r"<[^>]+>", "", text))
+    text = re.sub(r"(?m)^[ \t]*\|?[ \t]*(.*?)[ \t]*\|?[ \t]*$", r"\1", text)
+    text = re.sub(r"(?m)^#{1,6}\s+", "", text).replace("**", "")
+    return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
 
 
 class Library:
@@ -143,22 +157,32 @@ class Library:
 
     def _laws(self, base: Path) -> list[dict]:
         data = _read_json(base / "law" / "versions.json", [])
-        items = data.get("laws") or data.get("versions") or [] if isinstance(data, dict) else data
+        items = (data.get("laws") or data.get("versions") or []) if isinstance(data, dict) else data
         out = []
         for law in items or []:
             if not isinstance(law, dict):
                 continue
-            lid = str(law.get("id") or law.get("lawId") or law.get("mst") or "")
+            lid = str(law.get("id") or law.get("lawId") or law.get("sequence") or law.get("mst") or "").strip()
+            title = law.get("title") or law.get("name") or ""
+            if not lid or not title:
+                continue
+            doc_id = lid if lid.startswith("law-") else f"law-{lid}"
             out.append({
-                "id": lid if lid.startswith("law-") else f"law-{lid}",
+                "id": doc_id,
                 "category": "law",
-                "title": law.get("title") or law.get("name") or "",
+                "title": title,
                 "effective": str(law.get("effective") or law.get("effectiveDate") or "")[:10],
                 "source": law.get("source") or law.get("url") or "https://www.law.go.kr/",
-                "hasText": False,
+                "articles": law.get("articles") or 0,
+                "hasText": True,
                 "files": [],
             })
         return out
+
+    def _law_bundle(self) -> str:
+        """현재 시행 법령 조문이 든 pages/<묶음> 이름(periods.json의 가장 최근 값)."""
+        periods = _read_json(self.root / "g" / self._loaded_gen / "law" / "periods.json", {}) or {}
+        return periods[max(periods)] if periods else "laws"
 
     # ---- 조회 ----
 
@@ -187,14 +211,47 @@ class Library:
             if pages:
                 return pages
             return [{"page": 1, "text": f"{doc['title']}\n\n(목업) 서버 색인이 연결되면 이 공고문의 실제 쪽 텍스트가 여기에 보여요."}]
-        data = _read_json(self.root / "g" / self._loaded_gen / "pages" / doc_id / "physical.json", [])
-        items = data.get("pages", []) if isinstance(data, dict) else data
-        out = []
-        for i, p in enumerate(items or [], start=1):
+        base = self.root / "g" / self._loaded_gen / "pages"
+        if doc["category"] == "law":
+            title = doc["title"]
+            target = self._law_bundle()
+            items = [r for r in _read_json(base / target / "physical.json", []) or []
+                     if isinstance(r, dict) and str(r.get("file", "")).startswith(title + " ")]
+            return self._corpus_pages(base / target, items, law_title=title)
+        items = _read_json(base / doc_id / "physical.json", [])
+        if isinstance(items, dict):
+            items = items.get("pages", [])
+        return self._corpus_pages(base / doc_id, items or [], files=doc.get("files") or [])
+
+    @staticmethod
+    def _corpus_pages(folder: Path, items: list, files: list | None = None, law_title: str = "") -> list[dict]:
+        corpus = (folder / "corpus").resolve()
+        names = [f.get("filename") for f in files or []]
+        out, order = [], []
+        for i, p in enumerate(items, start=1):
             if isinstance(p, str):
+                order.append((0, len(order)))
                 out.append({"page": i, "text": p})
-            elif isinstance(p, dict):
-                out.append({"page": p.get("page") or p.get("number") or i, "text": p.get("text") or p.get("content") or ""})
+                continue
+            if not isinstance(p, dict):
+                continue
+            text = p.get("text") or p.get("content") or ""
+            name = p.get("filename") or ""
+            if not text and name and not p.get("empty"):
+                src = (corpus / name).resolve()
+                if src.parent == corpus and src.is_file():
+                    text = src.read_text(encoding="utf-8", errors="replace")
+            page = p.get("page") or p.get("number") or i
+            text = _plain(text)
+            item = {"page": page, "text": text}
+            if law_title:
+                item["label"] = str(p.get("file", ""))[len(law_title):].strip() + (f" · {page}쪽" if p.get("page") else "")
+            elif len(names) > 1 and p.get("file") in names:
+                item["label"] = f"원본 {names.index(p['file']) + 1} · {page}쪽"
+            order.append((names.index(p["file"]) if p.get("file") in names else 0, len(order)))
+            out.append(item)
+        if not law_title:  # 첨부가 여럿이면 원본 1부터 (각 원본 안에서는 원래 순서 유지)
+            out = [item for _, item in sorted(zip(order, out), key=lambda pair: pair[0])]
         return out
 
     def raw_path(self, doc_id: str, index: int) -> Path | None:

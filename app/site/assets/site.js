@@ -1,6 +1,6 @@
 // 될집 Dzip — 공개 사이트
-import { $, $$, h, api, num, docButtons, docChips } from './common.js?v=3';
-import { mountChat } from './chat.js?v=6';
+import { $, $$, h, api, num, docButtons, docChips } from './common.js?v=4';
+import { mountChat } from './chat.js?v=7';
 
 const FLOW = [
   { title: '말하듯 보내기', body: '지역·나이·소득을 말하거나, 궁금한 공고 이름을 보내요' },

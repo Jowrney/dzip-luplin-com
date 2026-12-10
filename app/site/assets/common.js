@@ -102,7 +102,7 @@ export function openDocModal(doc) {
   api(`/api/public/docs/${encodeURIComponent(doc.id)}/text`)
     .then((data) => {
       body.textContent = (data.pages || [])
-        .map((p) => `── ${p.page}쪽 ──\n${(p.text || '').trim()}`)
+        .map((p) => `── ${p.label || `${p.page}쪽`} ──\n${(p.text || '').trim()}`)
         .join('\n\n') || '추출한 본문이 없어요.';
     })
     .catch((err) => { body.textContent = err.message; });
