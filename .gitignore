@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# AutoRAG outputs (trials, vector DB, resources)
+projects/
+resources/
+
+# Data (keep folder structure only)
+data/**/*
+!data/**/
+!data/**/.gitkeep
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+
+# Secrets (admin password hash, skill key, tunnel)
+private/

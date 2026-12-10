@@ -1,0 +1,479 @@
+{
+ "_note": "목업 데이터. data/active.json 이 생기면 dzip_library.py 가 실제 색인 세대를 읽습니다.",
+ "generation": {
+  "id": "9d948df6d0",
+  "start": "2026-12-01",
+  "end": "2026-12-08",
+  "fetchedAt": "2026-12-08 11:22"
+ },
+ "notices": [
+  {
+   "id": "nc9b23c1ccc7e",
+   "category": "notice",
+   "title": "익산한스빌 국민임대주택 예비입주자 자격완화 모집 공고",
+   "kind": "국민임대",
+   "region": "전북특별자치도",
+   "status": "공고중",
+   "deadline": "2026.12.23",
+   "posted": "2026-12-08",
+   "files": [
+    {
+     "name": "익산한스빌 국민임대주택 예비입주자 자격완화 모집 공고.pdf",
+     "format": "PDF",
+     "bytes": 1468006
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 36,
+    "searchable": 36
+   }
+  },
+  {
+   "id": "na6d0b74cec66",
+   "category": "notice",
+   "title": "동해천곡5단지 50년 공공임대 예비입주자 모집",
+   "kind": "공공임대",
+   "region": "강원특별자치도",
+   "status": "공고중",
+   "deadline": "2026.12.30",
+   "posted": "2026-12-08",
+   "files": [
+    {
+     "name": "동해천곡5단지 50년 공공임대 예비입주자 모집.pdf",
+     "format": "PDF",
+     "bytes": 578560
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 21,
+    "searchable": 21
+   }
+  },
+  {
+   "id": "n34f81fee5328",
+   "category": "notice",
+   "title": "[정정공고]서울번동3 행복주택 예비입주자 모집",
+   "kind": "행복주택",
+   "region": "서울특별시",
+   "status": "접수마감",
+   "deadline": "2026.09.02",
+   "posted": "2026-12-07",
+   "files": [
+    {
+     "name": "[정정공고]서울번동3 행복주택 예비입주자 모집.pdf",
+     "format": "PDF",
+     "bytes": 586752
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 29,
+    "searchable": 29
+   }
+  },
+  {
+   "id": "nc11f9ff5b97b",
+   "category": "notice",
+   "title": "20261207_부천시 행복주택 예비입주자 모집공고",
+   "kind": "행복주택",
+   "region": "경기도",
+   "status": "공고중",
+   "deadline": "2026.12.23",
+   "posted": "2026-12-07",
+   "files": [
+    {
+     "name": "20261207_부천시 행복주택 예비입주자 모집공고.pdf",
+     "format": "PDF",
+     "bytes": 738304
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 33,
+    "searchable": 33
+   }
+  },
+  {
+   "id": "n0679e4e1d74f",
+   "category": "notice",
+   "title": "하남풍산3단지 국민임대 예비입주자 모집",
+   "kind": "국민임대",
+   "region": "경기도",
+   "status": "공고중",
+   "deadline": "2026.12.16",
+   "posted": "2026-12-04",
+   "files": [
+    {
+     "name": "하남풍산3단지 국민임대 예비입주자 모집.pdf",
+     "format": "PDF",
+     "bytes": 5662310
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 55,
+    "searchable": 55
+   }
+  },
+  {
+   "id": "ned5c55df8292",
+   "category": "notice",
+   "title": "포항권 미분양매입 잔여세대 선착순 일반매각 공고",
+   "kind": "분양주택",
+   "region": "경상북도",
+   "status": "공고중",
+   "deadline": "2027.10.31",
+   "posted": "2026-12-04",
+   "files": [
+    {
+     "name": "포항권 미분양매입 잔여세대 선착순 일반매각 공고.pdf",
+     "format": "PDF",
+     "bytes": 442368
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 5,
+    "searchable": 5
+   }
+  },
+  {
+   "id": "n4b581311fad9",
+   "category": "notice",
+   "title": "의정부법조타운 S3블록 공공분양주택 입주자모집공고",
+   "kind": "분양주택",
+   "region": "경기도",
+   "status": "공고중",
+   "deadline": "2026.12.18",
+   "posted": "2026-12-04",
+   "files": [
+    {
+     "name": "의정부법조타운 S3블록 공공분양주택 입주자모집공고.pdf",
+     "format": "PDF",
+     "bytes": 1468006
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 42,
+    "searchable": 42
+   }
+  },
+  {
+   "id": "n85855f7419af",
+   "category": "notice",
+   "title": "의정부법조타운 S1블록 공공분양주택 입주자모집공고",
+   "kind": "분양주택",
+   "region": "경기도",
+   "status": "공고중",
+   "deadline": "2026.12.18",
+   "posted": "2026-12-04",
+   "files": [
+    {
+     "name": "의정부법조타운 S1블록 공공분양주택 입주자모집공고.pdf",
+     "format": "PDF",
+     "bytes": 1572864
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 41,
+    "searchable": 41
+   }
+  },
+  {
+   "id": "n53f112f2ce34",
+   "category": "notice",
+   "title": "군산나운4 영구임대주택 입주자격완화 예비입주자 모집 공고",
+   "kind": "영구임대",
+   "region": "전북특별자치도",
+   "status": "공고중",
+   "deadline": "2026.12.15",
+   "posted": "2026-12-04",
+   "files": [
+    {
+     "name": "군산나운4 영구임대주택 입주자격완화 예비입주자 모집 공고.pdf",
+     "format": "PDF",
+     "bytes": 962560
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 24,
+    "searchable": 24
+   }
+  },
+  {
+   "id": "n8d79850291df",
+   "category": "notice",
+   "title": "구미인의 50년 공공임대주택 예비입주자 모집 공고",
+   "kind": "공공임대",
+   "region": "경상북도",
+   "status": "공고중",
+   "deadline": "2026.12.22",
+   "posted": "2026-12-04",
+   "files": [
+    {
+     "name": "구미인의 50년 공공임대주택 예비입주자 모집 공고.pdf",
+     "format": "PDF",
+     "bytes": 616448
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 20,
+    "searchable": 20
+   }
+  },
+  {
+   "id": "nc74bdc48746b",
+   "category": "notice",
+   "title": "[경기남부] 집주인 임대주택 예비입주자 모집공고",
+   "kind": "집주인임대",
+   "region": "경기도",
+   "status": "공고중",
+   "deadline": "2026.12.22",
+   "posted": "2026-12-04",
+   "files": [
+    {
+     "name": "[경기남부] 집주인 임대주택 예비입주자 모집공고.pdf",
+     "format": "PDF",
+     "bytes": 610304
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 18,
+    "searchable": 18
+   }
+  },
+  {
+   "id": "n826c9d88d597",
+   "category": "notice",
+   "title": "구미황상3 영구임대주택 예비입주자 모집",
+   "kind": "영구임대",
+   "region": "경상북도",
+   "status": "공고중",
+   "deadline": "2026.12.18",
+   "posted": "2026-12-03",
+   "files": [
+    {
+     "name": "구미황상3 영구임대주택 예비입주자 모집.pdf",
+     "format": "PDF",
+     "bytes": 843776
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 22,
+    "searchable": 22
+   }
+  },
+  {
+   "id": "n385bc6939054",
+   "category": "notice",
+   "title": "고흥도양 통합공공임대(고령자복지주택) 최초 입주자모집(2026.12.03.공고)",
+   "kind": "통합공공임대",
+   "region": "전남광주통합특별시",
+   "status": "공고중",
+   "deadline": "2026.12.23",
+   "posted": "2026-12-03",
+   "files": [
+    {
+     "name": "공고문.pdf",
+     "format": "PDF",
+     "bytes": 1468006
+    },
+    {
+     "name": "공급세대 내역.pdf",
+     "format": "PDF",
+     "bytes": 412672
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 38,
+    "searchable": 38
+   }
+  },
+  {
+   "id": "n7a1e5c0b9d24",
+   "category": "notice",
+   "title": "[서울지역본부] 26년 4차 청년 매입임대주택 예비입주자 모집공고",
+   "kind": "매입임대",
+   "region": "서울특별시",
+   "status": "공고중",
+   "deadline": "2026.12.16",
+   "posted": "2026-12-03",
+   "files": [
+    {
+     "name": "[서울지역본부] 26년 4차 청년 매입임대주택 예비입주자 모집공고.pdf",
+     "format": "PDF",
+     "bytes": 835584
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 30,
+    "searchable": 30
+   }
+  },
+  {
+   "id": "n63c380097909",
+   "category": "notice",
+   "title": "[서울지역본부] 26년 4차 신혼·신생아매입임대주택Ⅱ(전세형) 예비입주자 모집공고",
+   "kind": "매입임대",
+   "region": "서울특별시",
+   "status": "공고중",
+   "deadline": "2026.12.16",
+   "posted": "2026-12-03",
+   "files": [
+    {
+     "name": "[서울지역본부] 26년 4차 신혼·신생아매입임대주택Ⅱ(전세형) 예비입주자 모집공고.pdf",
+     "format": "PDF",
+     "bytes": 847872
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 28,
+    "searchable": 28
+   }
+  },
+  {
+   "id": "n99aa6dd782c1",
+   "category": "notice",
+   "title": "[서울지역본부] 26년 4차 신혼·신생아 매입임대Ⅰ 예비입주자 모집공고",
+   "kind": "매입임대",
+   "region": "서울특별시",
+   "status": "공고중",
+   "deadline": "2026.12.16",
+   "posted": "2026-12-03",
+   "files": [
+    {
+     "name": "[서울지역본부] 26년 4차 신혼·신생아 매입임대Ⅰ 예비입주자 모집공고.pdf",
+     "format": "PDF",
+     "bytes": 848896
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 29,
+    "searchable": 29
+   }
+  },
+  {
+   "id": "n2f6b8d3e1a07",
+   "category": "notice",
+   "title": "[서울지역본부] 26년 4차 기숙사형 청년주택 예비입주자 모집 공고",
+   "kind": "매입임대",
+   "region": "서울특별시",
+   "status": "공고중",
+   "deadline": "2026.12.16",
+   "posted": "2026-12-03",
+   "files": [
+    {
+     "name": "[서울지역본부] 26년 4차 기숙사형 청년주택 예비입주자 모집 공고.pdf",
+     "format": "PDF",
+     "bytes": 625664
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 24,
+    "searchable": 24
+   }
+  },
+  {
+   "id": "n14514ab0900c",
+   "category": "notice",
+   "title": "남해창선 고령자복지주택(영구) 입주자 모집 공고(2026.12.02.공고일)",
+   "kind": "영구임대",
+   "region": "경상남도",
+   "status": "공고중",
+   "deadline": "2026.12.16",
+   "posted": "2026-12-02",
+   "files": [
+    {
+     "name": "남해창선 고령자복지주택(영구) 입주자 모집 공고(2026.12.02.공고일).pdf",
+     "format": "PDF",
+     "bytes": 974848
+    }
+   ],
+   "source": "https://www.myhome.go.kr/hws/portal/sch/selectRsdtRcritNtcView.do",
+   "pages": {
+    "total": 23,
+    "searchable": 23
+   }
+  },
+  {
+   "id": "n76c1e297c925",
+   "category": "notice",
+   "title": "[정정공고]익산평화 공공분양주택 추가 입주자모집(5년 무이자할부)",
+   "kind": "분양주택",
+   "region": "전북특별자치도",
+   "status": "접수마감",
+   "deadline": "2026.12.07",
+   "posted": "2026-12-02",
+   "files": [
+    {
+     "name": "[정정공고]익산평화 공공분양주택 추가 입주자모집(5년 무이자할부).pdf",
+     "format": "PDF",
+     "bytes": 337920
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 20,
+    "searchable": 20
+   }
+  },
+  {
+   "id": "n5a96a9ee3ae7",
+   "category": "notice",
+   "title": "울산태화강변 A-2BL 공공분양주택 잔여세대 추가 입주자모집공고",
+   "kind": "분양주택",
+   "region": "울산광역시",
+   "status": "공고중",
+   "deadline": "2026.12.16",
+   "posted": "2026-12-01",
+   "files": [
+    {
+     "name": "울산태화강변 A-2BL 공공분양주택 잔여세대 추가 입주자모집공고.pdf",
+     "format": "PDF",
+     "bytes": 466944
+    }
+   ],
+   "source": "https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do",
+   "pages": {
+    "total": 24,
+    "searchable": 24
+   }
+  }
+ ],
+ "laws": [
+  {
+   "id": "law-291921",
+   "category": "law",
+   "title": "공공주택 특별법 시행규칙",
+   "effective": "2026-11-13",
+   "source": "https://www.law.go.kr/법령/공공주택특별법시행규칙"
+  },
+  {
+   "id": "law-292055",
+   "category": "law",
+   "title": "주택공급에 관한 규칙",
+   "effective": "2026-11-24",
+   "source": "https://www.law.go.kr/법령/주택공급에관한규칙"
+  },
+  {
+   "id": "law-2100000288400",
+   "category": "law",
+   "title": "공공주택 업무처리지침",
+   "effective": "2026-11-29",
+   "source": "https://www.law.go.kr/행정규칙/공공주택업무처리지침"
+  }
+ ]
+}

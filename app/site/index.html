@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>될집 Dzip — 공고문은 될집이 읽을게요</title>
+  <meta name="description" content="LH청약플러스·마이홈 공공주택 공고문을 쪽 단위로 읽고, 나이·소득으로 신청 가능 여부와 근거 쪽수를 알려 드려요.">
+  <meta property="og:title" content="될집 Dzip — 공고문은 될집이 읽을게요">
+  <meta property="og:description" content="나이와 소득을 말하면 신청할 수 있는지 항목별로 짚어 드려요.">
+  <meta property="og:url" content="https://dzip.luplin.com/">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="/brand/dzip-mark.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Roboto+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="/assets/base.css?v=2">
+  <link rel="stylesheet" href="/assets/site.css?v=5">
+  <script type="module" src="/assets/site.js?v=4"></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-in">
+      <a class="logo" href="#top" aria-label="될집 Dzip 처음으로">
+        <img src="/brand/dzip-mark.svg" alt="">
+        <span>될집</span><span class="sep" aria-hidden="true"></span><span>Dzip</span>
+      </a>
+      <nav class="nav-links" aria-label="주요 메뉴">
+        <a href="#how">이용 방법</a>
+        <a href="#sources">데이터 출처</a>
+        <a href="#try">웹에서 써 보기</a>
+      </nav>
+      <a class="btn btn-primary btn-nav" href="#kakao" data-kakao target="_blank" rel="noopener">카카오톡 채널 추가</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- 히어로 -->
+    <section class="hero">
+      <div class="wrap hero-in">
+        <div class="hero-copy">
+          <span class="chip accent round hero-chip">LH청약플러스 · 마이홈 공공주택 공고</span>
+          <h1>공고문은<br>될집이 <em>읽을게요</em></h1>
+          <p class="lead">나이와 소득을 말하면 <b>신청할 수 있는지</b> 항목별로 짚어 드려요. 접수 일정과 필요 서류는 <b>공고문 몇 쪽</b>에 있는지까지 알려 드려요.</p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="#kakao" data-kakao target="_blank" rel="noopener">카카오톡 채널 추가</a>
+            <a class="btn btn-ghost" href="#try">웹에서 먼저 써 보기</a>
+          </div>
+          <dl class="stats">
+            <div><dt>수록 공고</dt><dd><b data-count="notices">20</b><span>건</span></dd></div>
+            <div><dt>읽은 공고문</dt><dd><b data-count="pages">562</b><span>쪽</span></dd></div>
+            <div><dt>참고 법령</dt><dd><b data-count="laws">3</b><span>건</span></dd></div>
+          </dl>
+        </div>
+
+        <div class="hero-demo" aria-label="판정 예시">
+          <span class="petal p1" aria-hidden="true"></span>
+          <span class="petal p2" aria-hidden="true"></span>
+          <span class="petal p3" aria-hidden="true"></span>
+          <p class="demo-ask">서울 청년 매입임대, 27세 미혼이고 월급 250만 원이에요. 신청할 수 있을까요?</p>
+          <div class="demo-card">
+            <div class="demo-head"><span class="chip ok round"><i class="dot"></i>3순위 요건</span><strong>본인 기준으로 확인했어요</strong></div>
+            <ul class="demo-rows">
+              <li><span class="mk ok">✓</span><span class="k">연령</span><span class="v">만 27세</span><span class="c">19~39세</span></li>
+              <li><span class="mk ok">✓</span><span class="k">혼인</span><span class="v">미혼</span><span class="c">미혼만</span></li>
+              <li><span class="mk ok">✓</span><span class="k">소득</span><span class="v">월 250만 원</span><span class="c">4,576,036원 이하</span></li>
+              <li><span class="mk q">?</span><span class="k">총자산</span><span class="v">확인 필요</span><span class="c">2억 5,100만 원 이하</span></li>
+            </ul>
+            <p class="demo-say">총자산만 알려 주시면 신청할 수 있는지 말씀드릴게요.</p>
+            <p class="demo-src"><span class="pg">3</span>[서울지역본부] 26년 4차 청년 매입임대주택 공고문 3쪽</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 카카오 -->
+    <section class="kakao" id="kakao">
+      <div class="wrap kakao-in">
+        <div>
+          <h2>카카오톡에서 바로 물어보세요</h2>
+          <p class="sub">QR을 찍어 ‘될집’ 채널을 추가하고, 말하듯 편하게 보내면 돼요.</p>
+          <ul class="kakao-ex">
+            <li><b>“서울 27세 미혼, 월급 250만 원”</b><span>맞는 공고를 찾고 신청 요건을 하나씩 확인해요</span></li>
+            <li><b>“익산한스빌 접수 언제예요?”</b><span>공고문 구절과 쪽수를 함께 보여 드려요</span></li>
+            <li><b class="yellow">AI 답변 받기</b><span>찾은 근거를 AI가 한 번에 정리해요. 누를 때만 AI를 써요</span></li>
+          </ul>
+          <p class="kakao-hint">카카오톡에서 ‘<span data-kakao-search>될집</span>’을 검색해도 돼요.</p>
+        </div>
+        <a class="qr-card" href="#" data-kakao target="_blank" rel="noopener">
+          <img src="/api/public/qr.svg" width="200" height="200" alt="될집 카카오톡 채널 QR 코드">
+          <strong data-kakao-name>될집 Dzip 카카오톡 채널</strong>
+          <span class="mono" data-kakao-url>http://pf.kakao.com/_xgFDeX</span>
+        </a>
+      </div>
+    </section>
+
+    <!-- 이용 방법 -->
+    <section class="how" id="how">
+      <div class="wrap">
+        <h2>답마다 공고문 쪽수가 붙어요</h2>
+        <p class="sub narrow">될집은 공고문에 적힌 내용으로만 답해요. 찾은 근거는 쪽수와 함께 보여 드리고, 근거가 없으면 확인할 곳을 알려 드려요.</p>
+        <ol class="flow" id="flow"></ol>
+        <div class="features" id="features"></div>
+      </div>
+    </section>
+
+    <!-- 데이터 출처 -->
+    <section class="sources" id="sources">
+      <div class="wrap">
+        <h2>데이터 출처</h2>
+        <p class="sub">될집이 답할 때 읽는 문서 전부예요. 원본 파일을 그대로 열어 볼 수 있어요.</p>
+        <div class="pipeline" role="group" aria-label="문서가 들어오는 길: 수집한 뒤 AutoRAG로 색인">
+          <div class="pipe-group">
+            <p class="pipe-label">수집하는 곳 <span>3곳</span></p>
+            <ul class="pipe-list">
+              <li>
+                <a href="https://apply.lh.or.kr/" target="_blank" rel="noopener noreferrer">LH청약플러스<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></a>
+                <p>분양·임대·주거복지 공고와 첨부 공고문</p>
+              </li>
+              <li>
+                <a href="https://www.myhome.go.kr/" target="_blank" rel="noopener noreferrer">마이홈포털<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></a>
+                <p>공공주택 모집공고와 단지별 접수 기간</p>
+              </li>
+              <li>
+                <a href="https://www.law.go.kr/" target="_blank" rel="noopener noreferrer">국가법령정보센터<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></a>
+                <p>시행일과 판본이 적힌 법령·행정규칙 원문</p>
+              </li>
+            </ul>
+          </div>
+          <span class="pipe-arrow" aria-hidden="true"></span>
+          <div class="pipe-index">
+            <p class="pipe-label">색인</p>
+            <ul class="pipe-list">
+              <li>
+                <a href="https://github.com/Marker-Inc-Korea/AutoRAG" target="_blank" rel="noopener noreferrer">AutoRAG<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></a>
+                <p>공고문을 쪽 단위로 나눠 BM25와 벡터로 함께 검색해요</p>
+              </li>
+            </ul>
+            <p class="pipe-figure"><b data-count="pages">562</b><span>쪽 색인</span></p>
+          </div>
+        </div>
+        <div class="doc-bar">
+          <p class="doc-meta" id="doc-meta">불러오는 중…</p>
+          <div class="tabs" role="tablist" aria-label="문서 종류">
+            <button type="button" role="tab" aria-selected="true" data-tab="notice">공고문</button>
+            <button type="button" role="tab" aria-selected="false" data-tab="law">법령·규정</button>
+          </div>
+        </div>
+        <div class="doc-grid" id="doc-grid"></div>
+      </div>
+    </section>
+
+    <!-- 웹에서 써 보기 -->
+    <section class="try" id="try">
+      <div class="wrap try-in">
+        <div class="try-copy">
+          <h2>웹에서 먼저 써 보기</h2>
+          <p class="sub">카카오톡 채널과 같은 서버가 같은 공고문으로 답해요. 예시를 눌러 보거나 직접 입력해 보세요.</p>
+          <div class="try-ex" id="try-ex">
+            <button type="button" data-say="서울 27세 미혼, 월급 250만 원"><small>조건으로 찾기</small><span>서울 27세 미혼, 월급 250만 원 →</span></button>
+            <button type="button" data-say="익산한스빌 접수는 언제예요?"><small>공고 이름으로 묻기</small><span>익산한스빌 접수는 언제예요? →</span></button>
+            <button type="button" data-say="하남풍산3단지 임대보증금은 얼마예요?"><small>금액 묻기</small><span>하남풍산3단지 임대보증금은 얼마예요? →</span></button>
+          </div>
+          <p class="try-note" id="try-note">‘AI 답변 받기’는 카카오톡 채널에서 쓸 수 있어요.</p>
+        </div>
+        <div class="phone">
+          <div class="phone-screen" id="chat"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-in">
+      <a class="logo" href="#top" aria-label="될집 Dzip">
+        <img src="/brand/dzip-mark.svg" alt="">
+        <span>될집</span><span class="sep" aria-hidden="true"></span><span>Dzip</span>
+      </a>
+      <div class="foot-text">
+        <p>될집은 공고 확인을 돕는 참고용 서비스예요. 최종 자격은 LH 등 사업주체가 서류 심사로 정해요.</p>
+        <p>운영: 루플린(LUPLIN) · 사업자등록번호 790-79-00166 · <a href="https://luplin.com" target="_blank" rel="noopener">luplin.com</a></p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

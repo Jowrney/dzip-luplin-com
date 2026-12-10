@@ -1,0 +1,19 @@
+{
+  "site": {
+    "baseUrl": "https://dzip.luplin.com"
+  },
+  "kakao": {
+    "name": "될집 Dzip",
+    "searchId": "될집",
+    "url": "http://pf.kakao.com/_xgFDeX",
+    "botId": "6b10bf2db4d556da1826fb89",
+    "welcomeBlock": "웰컴 블록",
+    "centerUrl": "https://chatbot.kakao.com/"
+  },
+  "feeds": {
+    "startDate": "2026-12-01"
+  },
+  "sol": {
+    "model": "gpt-6.2-sol"
+  }
+}
