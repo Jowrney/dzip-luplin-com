@@ -161,7 +161,8 @@ class Qwen:
 def public_question(q):
     # Project the utterance onto public housing concepts. Free text, identifiers and contact details never leave the server.
     concepts=["청년","대학생","취업준비생","재학","무주택","본인","부모","세대","연봉","소득","자산","자동차","예외","완화",
-              "신혼","신생아","한부모","서류","배점","혼인","거주","근무","당첨","우선공급","일반공급","확정","신청","접수","장소","시각","법령"]
+              "신혼","신생아","한부모","서류","제출","발표","배점","혼인","거주","근무","당첨","우선공급","일반공급",
+              "임대료","보증금","관리비","임대기간","재계약","계약금","확정","신청","접수","방법","기간","날짜","마감","온라인","장소","시각","법령"]
     matches=re.findall(r"(?<!\d)([1-9])\s*순위",q)
     return " ".join([*(v+"순위" for v in dict.fromkeys(matches)),*(v for v in concepts if v in q),intent(q),"조건을 확인해 주세요."])
 

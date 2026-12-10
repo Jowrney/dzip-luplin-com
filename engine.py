@@ -5,7 +5,8 @@ from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
 
-from corpus import active
+from corpus import active, digest
+from eligibility import brief, rank_answer, rank_overview, youth_rules
 from profile import eligible_candidate
 from retrieval import Search
 from settings import now
@@ -83,6 +84,11 @@ def intent(q):
     if "서류" in q and re.search("언제|기간|일정|제출일|온라인|시각|시간|방법|장소",q): return "서류"
     if re.search("접수|마감|일정|신청처|신청.?방법|신청.?장소|청약.*언제|신청.*언제",q): return "신청"
     if re.search("소득|연봉|자산|자동차",q) and re.search(r"[1-9]\s*순위",q): return "순위"
+    plain=compact(q)
+    if (re.search(r"임대료|월세|보증금",plain) and
+            not re.search(r"전환|증액|감액|인상|갱신|재계약|납부|납입|수납|결제|자동이체|계좌|고지|반환|연체",plain) and
+            re.search(r"얼마|금액|시세|몇[퍼%]|(?:임대료|월세|보증금)(?:은|는)?[?!.]*$",plain)):
+        return "임대금액"
     return "자격"
 
 FACETS = {
@@ -93,12 +99,14 @@ FACETS = {
 }
 def pick_pages(c,nid,q,kind,deep=False,interactive=False):
     ds=searcher(c.gen)
-    simple = kind in STAGES or kind=="서류목록"
+    simple = kind in STAGES or kind in ("서류목록","임대금액")
     mode = "bm25" if simple or interactive else "hybrid"
     if kind in STAGES:
         add = {"신청":"모집일정 청약신청 신청접수 신청일시 신청방법 후순위", "서류":"온라인 대상자 서류제출 일정",
                "발표":"서류제출 대상자 발표 일정", "당첨":"예비자 순번 당첨자 발표 일정"}[kind]
         queries = [q+" "+add]
+    elif kind=="임대금액":
+        queries=[q+" 임대조건 시중 시세 임대보증금 월임대료 주택내역"]
     else:
         queries = [q]+FACETS.get(kind,[])
         if deep:
@@ -171,6 +179,40 @@ def make_answer(text,pages,diag,decision=None,follow=None,**extra):
     sources={p.url:p.citation() for p in pages}
     return dict(text=text, sources=list(sources.values()), diagnostics=diag, decision=decision,
                 followUp=follow, modelCalls=0, **extra)
+
+@lru_cache(maxsize=48)
+def brief_candidates(c,nid,map_digest,proof_digest):
+    # Cache the search order only. Corpus.page rechecks each selected page and
+    # original even when an index lookup is reused between conversation turns.
+    try:
+        hits,diag=searcher(c.gen).query(nid,"신청자격 입주자격 입주순위 공고일 현재 자격요건 소득기준","bm25",.65)
+    except (OSError,TimeoutError,subprocess.SubprocessError,RuntimeError):
+        hits,diag=[],dict(methods=["verified-corpus"],fallback=True,reason="검증한 공고 본문 조회")
+    entries=c.bundle(nid)[0]
+    names=list(dict.fromkeys(h["file"] for h in hits if h["file"] in entries and not entries[h["file"]]["empty"]))
+    # Include introductory and eligibility sections if the index only found
+    # references in application forms or the BM25 process could not respond.
+    front=[f for f,item in entries.items() if not item["empty"]][:12]
+    return tuple(dict.fromkeys(names[:9]+front)),diag
+
+def brief_pages(c,nid):
+    mapping=c.gen/"pages"/nid/"physical.json"
+    receipt=c.gen/"receipts"/(nid+"-checksums.json")
+    names,diag=brief_candidates(c,nid,digest(mapping),digest(receipt))
+    return [c.page(nid,f) for f in names],[dict(diag)]
+
+def brief_result(c,nid,profile):
+    started=time.perf_counter()
+    pages,diag=brief_pages(c,nid)
+    result=brief(c,nid,profile,pages)
+    result.update(diagnostics=diag,searchMs=round((time.perf_counter()-started)*1000,1))
+    return result,pages
+
+def eligibility_brief(nid,profile=None,clock=None):
+    """Explain the next application condition from this generation's notice."""
+    c=active()
+    if nid not in c.notices: raise KeyError(nid)
+    return brief_result(c,nid,profile or {})[0]
 
 def stage(c,n,q,kind,pages,diag):
     def find(candidates):
@@ -384,6 +426,33 @@ def related(pages,q,markers=(),limit=4):
     ranked.sort(key=lambda x:x[:3],reverse=True)
     return [(v[3],v[4]) for v in ranked[:limit]]
 
+MARKET_RENT=re.compile(r"시중\s*시세의?\s*\d+(?:\.\d+)?\s*%"
+                       r"\s*(?:\(임대보증금\s*[\d,.]+\s*만?\s*원\))?")
+
+def question_ranks(q):
+    groups=re.findall(r"(?<!\d)([1-9](?:\s*[,·ㆍ/와과]\s*[1-9])*)\s*순위",q)
+    return list(dict.fromkeys(int(d) for group in groups for d in re.findall(r"[1-9]",group)))
+
+def rent_terms(pages,diag,q):
+    """Read market-rate terms with their adjacent table headers."""
+    for page in pages:
+        for header,row in zip(page.records,page.records[1:]):
+            if (not row.cells or row.cells[0]!="임대조건" or header.cells[:1]!=("구분",)
+                    or header.section!=row.section or len(header.cells)!=len(row.cells)):
+                continue
+            terms=list(zip(header.cells[1:],row.cells[1:]))
+            if not terms or not all(MARKET_RENT.fullmatch(value) for _,value in terms):
+                continue
+            ranks=set(question_ranks(q))
+            if ranks and all("순위" in label for label,_ in terms):
+                terms=[(label,v) for label,v in terms if ranks.intersection(question_ranks(label))]
+                if not terms: return make_answer("공고의 임대조건 표에서 요청한 순위의 금액을 확인하지 못했어요.",[page],diag)
+            text=[f"{label} · {value}" for label,value in terms]
+            text.append("이 표에는 주택별 월 임대료가 원 단위로 나와 있지 않아요.")
+            if any("임대조건" in r.text and "주택내역" in r.text and "참조" in r.text for r in page.records):
+                text.append("원하는 주택의 금액은 공고에 안내된 첨부 ‘주택내역’에서 확인해 주세요.")
+            return make_answer("\n".join(text),[page],diag)
+
 def document_list(c,nid,q,pages,diag):
     """Keep document names with the audience assigned by the same table."""
     groups=["대학생","취업준비생","예비신혼부부","신혼부부","고령자","한부모","수급자","차상위","대리인"]
@@ -428,9 +497,79 @@ def follow_up(profile,alternate=False):
     if alternate and "student" not in profile:
         return "현재 대학교에 재학 중이거나 입학·복학 예정이신가요?"
     if "home" not in profile: return "본인 명의로 소유한 주택이 있으신가요?"
-    if "family" not in profile: return "심사 대상 가구는 본인을 포함해 몇 명인가요?"
-    if "income" not in profile: return "심사 대상 가구의 월평균소득을 확인하셨나요?"
-    return "해당 순위의 총자산·자동차 기준을 충족하시나요?"
+    return "어느 공급 유형의 신청 자격을 확인하고 싶으세요?"
+
+DETAIL_TOPICS=("재계약","갱신","예외","별도","완화","대학생","취업준비","순위","배점","소득","자산","자동차",
+               "무주택","주택보유","주택소유","부모","거주지","거주기간","지역","혼인","나이","연령","연봉",
+               "외국인","재외국민","법인","미성년","주차","임대료","임대기간","보증금","면적","반려동물","동물","전환")
+
+def general_eligibility(q):
+    plain=compact(q)
+    if re.search(r"재계약|갱신|예외|별도|완화|대학생|취업준비|순위|배점|법인|특례|미성년|부모|외국인|재외국민",plain):
+        return False
+    if re.search(r"(?:무주택|혼인|소득|자산|자동차|보증금|임대료|나이|연령|거주|연봉)(?:의|은|는|이|가)?(?:기준|한도|조건|요건|얼마|어떻게|어디)|주차|반려동물",plain):
+        return False
+    return bool(re.search(r"(?:신청|청약|입주|지원|개인)자격|자격(?:과|이|은|을|요건|조건|확인|좀|알려|궁금)|"
+                          r"(?:신청|지원|입주|청약)(?:할수있|가능|할조건|해도)|(?:내|제)조건|"
+                          r"(?:신청|지원|청약)조건|^(?:조건|자격)[?!.]*$",plain))
+
+def detail_answer(pages,diag,q,profile):
+    """Select a complete scoped table row or sentence that answers the requested topic."""
+    ranks=question_ranks(q)
+    topics=[word for word in DETAIL_TOPICS if word in compact(q)]
+    renewal=any(w in topics for w in ("재계약","갱신"))
+    for page in pages:
+        if renewal: break
+        rules=youth_rules(page)
+        if not rules: continue
+        if ranks and (res:=rank_answer(page,rules,ranks,profile)):
+            res["diagnostics"]=diag
+            if len(ranks)==1: res["assessmentRank"]=ranks[0]
+            return res
+        if ("순위" in topics and not ranks) or (topics and set(topics)<={"소득","자산","자동차","연봉","부모"}
+                                                and any(w in topics for w in ("소득","자산","자동차","연봉"))):
+            return make_answer(rank_overview(rules),[page],diag,"확인필요","어느 순위를 확인할까요?",nextField="rank",
+                               choices=[f"{r}순위" for r in sorted(rules["ranks"])]+["순위를 잘 모르겠어요"])
+        if "부모" in topics and re.search(r"무주택|주택|집",q) and rules["parentsMayOwn"]:
+            return make_answer("이 공고는 신청자 본인의 무주택 여부를 봐요. 부모가 주택을 소유해도 신청할 수 있어요. "
+                               "미혼·연령 또는 대체 자격과 해당 순위 요건도 함께 확인해야 해요.",[page],diag,"확인필요")
+        if set(topics)<={"예외","별도","나이","연령","혼인","대학생","취업준비"} and any(
+                w in topics for w in ("예외","별도","대학생","취업준비","나이","연령")):
+            low,high=rules["age"]
+            years=rules["graduateYears"]
+            text=(f"공고일 기준 {low}~{high}세에 해당하지 않아도 대학 재학생(입학·복학 예정 포함)은 대학생 자격을 볼 수 있어요. "
+                  f"고교·대학 등을 졸업·중퇴한 지 {years}년 이내이고 미취업이면 취업준비생 경로가 있어요. "
+                  "미혼·본인 무주택과 해당 순위의 요건도 충족해야 해요.")
+            return make_answer(text,[page],diag,"확인필요","현재 대학교에 재학 중이거나 입학·복학 예정이신가요?",
+                               nextField="student",choices=["재학 중이에요","학생이 아니에요"])
+    hits=[]
+    for page in pages:
+        for row in page.records:
+            if ranks:
+                if not row.cells or compact(row.cells[0]) not in {f"{r}순위" for r in ranks}: continue
+                if len(row.text)<=260 and any(w in compact(row.text) for w in topics if w!="순위"):
+                    hits.append((len(topics),page,row.text))
+                continue
+            for cell in dict.fromkeys(row.cells or (row.text,)):
+                for part in re.split(r"[•※]|(?<=[다요][.])\s+",cell):
+                    part=part.strip(" -*")
+                    if not 12<=len(part)<=230: continue
+                    normalized=compact(part)
+                    if renewal and not re.search(r"재계약|갱신",normalized): continue
+                    if not renewal and re.search(r"재계약|갱신",normalized): continue
+                    if not re.search(r"(?:[다요음함능불가]|[.)])$",part): continue
+                    score=sum(w in normalized for w in topics)
+                    if renewal and re.search(r"자격|무주택",q):
+                        score+=2*bool(re.search(r"무주택|자격(?:을|이|요건)",normalized))
+                    if score: hits.append((score,page,part))
+    hits.sort(key=lambda h:h[0],reverse=True)
+    unique={}
+    for _,page,part in hits:
+        unique.setdefault(part,page)
+        if len(unique)==2: break
+    if unique:
+        return make_answer("\n".join(unique),unique.values(),diag,"확인필요")
+    return make_answer("이 질문에 맞는 근거를 공고에서 확인하지 못했어요. 궁금한 조건을 조금 더 구체적으로 알려주시겠어요?",[],diag,"확인필요")
 
 def consult(nid,q,profile=None,clock=None,deep=False,interactive=False):
     t=time.perf_counter()
@@ -438,49 +577,25 @@ def consult(nid,q,profile=None,clock=None,deep=False,interactive=False):
     n=c.notices[nid]
     kind=intent(q)
     profile=profile or {}
+    if kind=="자격" and general_eligibility(q):
+        return brief_result(c,nid,profile)
+    if kind=="자격" and not any(topic in compact(q) for topic in DETAIL_TOPICS):
+        result=make_answer("이 공고에서 어떤 내용을 확인할까요? 신청 자격, 접수 일정, 제출서류 중 궁금한 내용을 알려주세요.",[],[],"확인필요")
+        result["searchMs"]=round((time.perf_counter()-t)*1000,1)
+        return result,[]
     pages,diag=pick_pages(c,nid,q,kind,deep,interactive)
     if kind in STAGES:
         result=stage(c,n,q,kind,pages,diag)
     elif kind=="서류목록":
         result=document_list(c,nid,q,pages,diag)
+    elif kind=="임대금액":
+        result=rent_terms(pages,diag,q) or detail_answer(pages,diag,q,profile)
     elif kind=="법령":
         basis,laws,ld=law_search(c,n,q,clock,interactive)
         text=f"게시일 {basis['posted']} · 원 공고일 {basis['basis'] or '미확인'}"
         text+="\n"+"\n".join(p.label for p in laws) if laws else "\n이 질문에 적용할 조문은 추가 확인이 필요합니다."
         result=make_answer(text,laws,diag+ld,law=basis)
     else:
-        rank_groups=re.findall(r"(?<!\d)([1-9](?:\s*[,·ㆍ/와과]\s*[1-9])*)\s*순위",q)
-        ranks=list(dict.fromkeys(digit for group in rank_groups for digit in re.findall(r"[1-9]",group)))
-        hits=[]
-        if ranks:
-            for p in pages:
-                for line in p.records:
-                    if line.cells and compact(line.cells[0]) in [r+"순위" for r in ranks] and re.search(r"(월평균|자산|소득)",line.text):
-                        hits.append((p,line))
-            hits.sort(key=lambda item:bool(re.search(r"\d,\d{3}",item[1].text)),reverse=True)
-            if kind=="순위" and hits:
-                # Keep the matching income-table row for each rank mentioned,
-                # in the user's order. A parent-inclusive row stays scoped to its rank.
-                hits=[next((pair for pair in hits if compact(pair[1].cells[0])==r+"순위"),None) for r in ranks]
-                hits=[pair for pair in hits if pair]
-        alternate = ("청년" in n["title"] and (profile.get("age",0)>39 or re.search("별도|예외|대학생|취업준비",q)))
-        if alternate and kind=="자격":
-            candidates=[(p,r) for p in pages for r in p.records if re.search(r"^[①②③]|해당되지 않는 사람|별도.*신청",r.text)]
-            if candidates: hits=candidates
-        if not hits:
-            hits=related(pages,q,["입주자격","무주택","자격요건"],3)
-        follow=follow_up(profile,alternate)
-        text="\n".join(dict.fromkeys(r.text for _,r in hits[:4]))
-        if "income" in profile:
-            text+=f"\n입력 연봉의 단순 월 환산은 약 {profile['income']/12:,.0f}만 원입니다. 심사 소득은 공고의 산정 기준으로 확인해야 합니다."
-        result=make_answer(text or "해당 조건의 근거가 부족합니다.",[p for p,_ in hits[:4]],diag,"확인필요",follow)
-    if kind=="자격":
-        from decision import assess
-        evidence={r.key:(r.text,p) for p in pages for r in p.records}
-        checked=assess(c,nid,evidence,profile,q)
-        if checked["refs"]:
-            actual=[evidence[k] for k in checked["refs"]]
-            result=make_answer(checked["scope"]+"\n"+"\n".join(v for v,_ in actual),[p for _,p in actual],diag,
-                               checked["decision"],checked["followUp"],scope=checked["scope"])
+        result=detail_answer(pages,diag,q,profile)
     result["searchMs"]=round((time.perf_counter()-t)*1000,1)
     return result,pages

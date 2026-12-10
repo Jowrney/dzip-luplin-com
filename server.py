@@ -16,6 +16,7 @@ from corpus import active
 from credentials import secret
 from engine import catalog, consult, intent, searcher
 from profile import FIELDS, extract
+from followups import GROUPS, MONEY, SCOPED, consume, merge, question_field, short_reply
 from settings import HERE, KST, RUNTIME, now
 
 def clock():
@@ -39,12 +40,14 @@ def safe_profile(obj):
     if not isinstance(obj,dict): raise ValueError("조건 형식 오류")
     options={"marriage":["미혼","기혼","사별","이혼"],"home":["무주택","주택 보유"],
              "student":["재학","해당 없음"],"region":["전국",*REGIONS],"residence":REGIONS,"job":["미취업","취업"],
-             "applicantKind":APPLICANT,"registryResidencePeriod":RESIDENCY}
-    bounds={"age":119,"family":30,"income":9999999,"registryAgeAtNotice":119,"registryAgeAtContract":119}
+             "applicantKind":APPLICANT,"registryResidencePeriod":RESIDENCY,"priorityGroup":GROUPS}
+    bounds={"age":119,"family":30,"income":9999999,"registryAgeAtNotice":119,"registryAgeAtContract":119,
+            "rank":3,"assessmentFamilySize":30,**dict.fromkeys(MONEY,10**14)}
     p={}
     for k,v in obj.items():
         if k in options and v in options[k]: p[k]=v
-        elif k in bounds and type(v) is int and 0<=v<=bounds[k]:
+        elif k=="rankUnknown" and type(v) is bool: p[k]=v
+        elif k in bounds and type(v) is int and (1 if k in ("family","rank","assessmentFamilySize") else 0)<=v<=bounds[k]:
             p[k]=v
         elif k in FIELDS: raise ValueError("조건 범위를 확인해 주세요.")
     return p
@@ -150,7 +153,17 @@ class Handler(BaseHTTPRequestHandler):
             p=safe_profile(obj.get("profile",{}))
             if path=="/api/profile":
                 asks_question=intent(q)!="자격" or bool(re.search(r"자격|예외|가능한가|가능할까|될까요",q))
-                return self.send(dict(profile={**p,**extract(q)},asksQuestion=asks_question))
+                field=obj.get("pendingField")
+                prompt=obj.get("followUp") or ""
+                if field is not None and (not isinstance(field,str) or field not in FIELDS): raise ValueError()
+                if not isinstance(prompt,str) or len(prompt)>300: raise ValueError()
+                facts,answered=consume(field or question_field(prompt),prompt,q)
+                if "추천" in q: facts.update(extract(q))
+                saved={k:v for k,v in p.items() if k not in SCOPED}
+                assessment={k:v for k,v in p.items() if k in SCOPED}
+                merge(saved,assessment,facts)
+                return self.send(dict(profile=saved,assessment=assessment,asksQuestion=asks_question,
+                                      answered=answered,factsStated=bool(facts) and not asks_question,shortReply=short_reply(q)))
             if path=="/api/search":
                 data=catalog(q,p,obj.get("recommend") is True,clock())
                 # Keep machine-specific paths in diagnostics available only on loopback.
