@@ -11,12 +11,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 from corpus import active
 from engine import catalog, consult, eligibility_brief, intent
-from followups import CHOICES, SCOPED, UNKNOWN, consume, merge, normalized, question_field, short_reply
-from profile import FIELDS, summary
+from followups import (CHOICES, MONEY, SCOPED, UNKNOWN, consume, corrected_monthly_income, merge,
+                       money_clarification, money_scope_mismatch, normalized, question_field, short_reply)
+from profile import FIELDS, new_profile_facts, summary
 
 TTL=900
-AI_CHOICES = {"OpenAI로 받기": "openai", "Qwen으로 받기": "qwen", "두 모델 비교": "api_compare"}
-AI_ACTIONS = {"AI 답변 받기", "원문 근거 보기", "분석 상태 확인", *AI_CHOICES}
+OLD_MODEL_CHOICES = {"OpenAI로 받기", "Qwen으로 받기", "두 모델 비교"}
+AI_ACTIONS = {"AI 답변 받기", "원문 근거 보기", "분석 상태 확인", *OLD_MODEL_CHOICES}
 PROVIDERS = {"openai": "OpenAI", "qwen": "Qwen", "sol": "Sol"}
 
 def token():
@@ -121,7 +122,7 @@ def current_buttons(s):
     buttons=[button(label,ticket=s["ticket"]) for label in s.get("choices",[]) if s.get("ticket")]
     if not s.get("follow") and s.get("assessment",{}).get("deferredFields"):
         buttons.append(button("미확인 항목 다시 보기"))
-    return buttons+[button("자세히"),button("다른 공고 찾기")]
+    return buttons+[button("자세히"),button("다른 공고 찾기"),button("새 상담 시작")]
 
 def remember(s,question,answer,brief=False,source_title=""):
     from models import public_question
@@ -175,6 +176,15 @@ def model_status(store, uid, s):
     return reply("\n\n".join(sections), back)
 
 
+def qwen_offer(s):
+    s.update(offer=token(), providerTicket=token(), offerProvider="qwen", job=None, jobMode=None)
+    s.setdefault("question", "이 공고의 신청 자격과 예외를 확인해 주세요.")
+    return reply("‘AI 답변 받기’를 누르면 Qwen에 공고문 발췌, 질문 주제, 입력한 신청 조건(나이·소득·자산 등)을 보내 답변을 받아요. "
+                 "‘원문 근거 보기’를 누르면 지금 확인한 공고문을 바로 볼 수 있어요.",
+                 [button("AI 답변 받기", deep=s["offer"], provider="qwen", confirm=s["providerTicket"]),
+                  button("원문 근거 보기", deep=s["offer"])])
+
+
 def deep_reply(store, uid, s, q, extra, clock):
     if (q not in AI_ACTIONS or not s.get("id") or not s.get("offer")
             or extra.get("deep") != s["offer"]):
@@ -187,40 +197,37 @@ def deep_reply(store, uid, s, q, extra, clock):
                  consult(s["id"], s["question"], saved_profile(s), clock, interactive=True)[0])
             evidence = render(a)
         return reply(evidence, [button("자세히"), button("다른 공고 찾기")])
+    if s.get("offerProvider") != "qwen":
+        return qwen_offer(s)
     if q == "분석 상태 확인":
         return model_status(store, uid, s)
-    if q == "AI 답변 받기":
-        if s.get("job"):
-            return model_status(store, uid, s)
-        if not s.get("providerTicket"):
-            s["providerTicket"] = token()
-        choices = [button(label, deep=s["offer"], provider=mode, confirm=s["providerTicket"])
-                   for label, mode in AI_CHOICES.items()]
-        return reply("답변을 받을 곳을 골라 주세요. 버튼을 누르면 선택한 곳에 공고문 발췌, 질문 주제, 입력한 신청 조건(나이·소득·자산 등)을 보내요. "
-                     "‘두 모델 비교’는 OpenAI와 Qwen 양쪽에 같은 자료를 보내요.", choices + [original])
-    mode = AI_CHOICES[q]
-    if (not s.get("providerTicket") or extra.get("confirm") != s["providerTicket"]
-            or extra.get("provider") != mode):
-        return reply("현재 상담의 모델 선택 버튼을 다시 눌러 주세요.", [button("AI 답변 받기", deep=s["offer"]), original])
-    if s.get("job") and s.get("jobMode") != mode:
-        label = {"openai": "OpenAI", "qwen": "Qwen", "api_compare": "두 모델 비교"}.get(s.get("jobMode"), "이전 모델")
-        return reply(f"이 질문은 이미 ‘{label}’에 요청했어요. 먼저 결과를 확인해 주세요.",
-                     [button("분석 상태 확인", deep=s["offer"]), original, button("자세히")])
+    if (q != "AI 답변 받기" or not s.get("providerTicket") or extra.get("confirm") != s["providerTicket"]
+            or extra.get("provider") != "qwen"):
+        return reply("현재 상담에서 ‘자세히’를 눌러 Qwen 전송 안내를 다시 확인해 주세요.", [button("자세히"), original])
     if not s.get("job"):
         from models import available
         limit = extra.get("maxModelCalls", 5)
         if type(limit) is not int or not 1 <= limit <= 5:
-            return reply("요청 설정을 읽을 수 없어요. 모델 선택 버튼을 다시 눌러 주세요.",
-                         [button("AI 답변 받기", deep=s["offer"]), original])
-        if reason := available(mode):
+            return reply("요청 설정을 읽을 수 없어요. ‘자세히’에서 다시 요청해 주세요.", [button("자세히"), original])
+        if reason := available("qwen"):
             return reply(reason + "\n\n공고문에서 확인한 내용\n" + s.get("evidence", ""),
-                         [original, button("AI 답변 받기", deep=s["offer"])])
-        s.update(job=token(), jobMode=mode, maxModelCalls=limit)
+                         [original, button("자세히")])
+        s.update(job=token(), jobMode="qwen", maxModelCalls=limit)
         store.start(uid, dict(s, profile=saved_profile(s)), clock)
     return model_status(store, uid, s)
 
 def condition_lines(text):
     return {hashlib.sha256(line.encode()).hexdigest()[:20]:line for line in text.splitlines() if line.strip()}
+
+
+def clarify_amount(s, field, amounts):
+    won, ten_thousand_won = amounts
+    choices = (f"{won:,}만 원", f"{won:,}원", "모르겠어요")
+    s.update(job=None, offer=None)
+    buttons = question_buttons(s, {"nextField": field, "followUp": s["follow"], "choices": choices})
+    return reply(f"{FIELDS[field]}으로 입력하신 ‘{won:,}’의 단위를 확인할게요.\n\n"
+                 f"{choices[0]}({ten_thousand_won:,}원)인가요, {choices[1]}인가요?", buttons)
+
 
 def eligibility_reply(s,clock,facts):
     a=eligibility_brief(s["id"],saved_profile(s),clock)
@@ -239,6 +246,9 @@ def eligibility_reply(s,clock,facts):
             update.append(f"{name}은 나중에 확인해도 돼요.")
     elif "family" in facts:
         update.insert(0,f"가구원 수를 {facts['family']}명으로 반영했어요.")
+    elif any(k in MONEY for k in facts):
+        confirmed = [f"{FIELDS[k]} {value:,}원" for k, value in facts.items() if k in MONEY]
+        update.insert(0,"반영한 금액 · " + " / ".join(confirmed))
     elif any(k.startswith("assessment") for k in facts):
         update.insert(0,"반영한 조건 · "+summary(facts))
     elif not update and facts:
@@ -251,21 +261,21 @@ def eligibility_reply(s,clock,facts):
     return reply(text,remember(s,topic,a,brief=True,source_title=active().notices[s["id"]]["title"]))
 
 def welcome():
-    return reply("찾으시는 공고가 있으면 이름을 알려주세요. 추천을 원하시면 희망 지역과 만 나이를 알려주세요. 혼인 상태나 주택 보유 여부도 한 번에 적으셔도 돼요.\n\n공고를 고르면 그 공고의 자격을 확인하는 데 필요한 조건을 차례로 여쭤볼게요.",[button("서울 청년 매입임대")])
+    return reply("안녕하세요, 될집이에요. 희망 지역과 만 나이를 ‘37세 서울’처럼 적어 주세요. 공고명을 바로 보내셔도 돼요.\n\n공고를 고르면 접수 일정과 신청 자격을 원문과 함께 확인해 드릴게요.",[button("서울 청년 매입임대")])
 
-def menus(s,clock,q,recommend):
+def menus(s,clock,q,recommend,lead=""):
     p=s["profile"]
     if recommend and not p.get("region"):
         s["pending"]="region"
-        return reply("어느 지역의 공고를 원하세요?",[button("어디든")])
+        return reply(lead+"어느 지역의 공고를 원하세요?",[button("어디든")])
     lookup=(str(p.get("region",""))+" "+("청년 " if 19<=p.get("age",0)<=39 else "")+"공공 임대주택 입주자 모집") if recommend else q
     data=catalog(lookup,p,recommend,clock,interactive=True)
     choices=data["results"][:3]
     s.update(menu=token(),ids=[v["id"] for v in choices],id=None,ticket=None,last=None,lastChoice=None,pending=None,job=None,
              follow=None,pendingField=None,assessment={},shownConditions=[],offer=None)
-    if not choices: return reply("수집된 자료에서 이 조건에 맞는 공고를 찾지 못했습니다. 지역이나 주택 유형을 바꿔 보세요.",[button("다른 공고 찾기")])
+    if not choices: return reply(lead+"수집된 자료에서 이 조건에 맞는 공고를 찾지 못했습니다. 지역이나 주택 유형을 바꿔 보세요.",[button("다른 공고 찾기")])
     nums=["1️⃣","2️⃣","3️⃣"]
-    return reply("\n\n".join(f"{nums[i]} {n['title']}\n{n['status']} · {n['region']}" for i,n in enumerate(choices)),
+    return reply(lead+"\n\n".join(f"{nums[i]} {n['title']}\n{n['status']} · {n['region']}" for i,n in enumerate(choices)),
                  [button(f"{i}번 공고",choiceMenu=s["menu"]) for i in range(1,len(choices)+1)])
 
 def select(s,index,clock):
@@ -304,7 +314,7 @@ def skill(store,bot,obj,clock):
     if not isinstance(extra,dict): raise ValueError()
     uid=store.uid(bot,user)
     with store.lock(uid):
-        if q=="처음부터":
+        if q in ("처음부터", "새 상담", "새 상담 시작", "상담 시작", "다시 시작", "시작", "처음으로", "안녕", "안녕하세요"):
             store.reset(uid)
             return welcome()
         s=store.get(uid)
@@ -328,7 +338,7 @@ def respond(store,uid,s,q,extra,clock):
     if choice and s.get("ids") and s.get("menu") and int(choice[1])<=len(s["ids"]):
         return select(s,int(choice[1]),clock)
     if choice: return reply("목록을 다시 선택해 주세요.",[button("다른 공고 찾기")])
-    if q in ("안녕","시작","도움말","웰컴","안녕하세요"): return welcome()
+    if q in ("도움말","웰컴","사용 방법"): return welcome()
     if q=="다른 공고 찾기":
         for k in ("id","job","last","lastChoice","ticket","menu","original","assessment","prefill","follow","pendingField","offer"): s.pop(k,None)
         if p: return menus(s,clock,"추천",True)
@@ -341,10 +351,7 @@ def respond(store,uid,s,q,extra,clock):
                 job = store.jobs.get((uid, s["id"], s["gen"], s["job"]))
             if job and not job[0].done():
                 return model_status(store, uid, s)
-        s.update(offer=token(),providerTicket=None,job=None,jobMode=None)
-        s.setdefault("question","이 공고의 신청 자격과 예외를 확인해 주세요.")
-        return reply("공고문에서 확인한 내용을 다시 보거나 OpenAI·Qwen에 추가 설명을 요청할 수 있어요. ‘AI 답변 받기’를 누르면 모델을 선택할 수 있어요.",
-                    [button(v,deep=s["offer"]) for v in ("AI 답변 받기","원문 근거 보기")])
+        return qwen_offer(s)
     if q in ("미확인 항목 다시 보기","자격 상담 계속","자격 확인 계속") and s.get("id"):
         data=s.setdefault("assessment",{})
         if q=="미확인 항목 다시 보기":
@@ -355,8 +362,27 @@ def respond(store,uid,s,q,extra,clock):
     # A short answer to a completed or stale question cannot overwrite a known fact.
     if field and not s.get("pendingField") and field in saved_profile(s) and "ticket" not in extra:
         field=None
+    intro = new_profile_facts(q, field or s.get("pending"))
+    if intro and not any(key in extra for key in ("ticket", "choiceMenu", "deep")):
+        # Kakao reuses the same user ID after a room is closed. A fresh introduction
+        # must not inherit the prior notice, eligibility answers or model consent.
+        s.clear()
+        s.update(gen=active().gen.name, profile=intro)
+        return menus(s, clock, q, True, "안녕하세요, 될집이에요. 새 상담을 시작할게요.\n"+summary(intro)+"\n\n")
+    if s.get("id") and not extra.get("ticket"):
+        correction = corrected_monthly_income(field, q, s.get("assessment", {}))
+        if correction:
+            merge(p, s.setdefault("assessment", {}), correction)
+            return eligibility_reply(s, clock, correction)
+    if s.get("id") and field in MONEY:
+        if money_scope_mismatch(field, q, s.get("follow") or ""):
+            combined = field.startswith("combined") or (field.startswith("assessment") and "부모" in s["follow"])
+            scope = "본인과 심사 대상 부모의 합산 금액" if combined else "본인의 금액"
+            return reply(f"이번 항목은 {scope}을 확인해요.\n\n" + s["follow"], current_buttons(s))
+        if amounts := money_clarification(field, q):
+            return clarify_amount(s, field, amounts)
     info,answered=consume(field,s.get("follow") or "",q)
-    if s.get("pending")=="region" or "추천" in q:
+    if "추천" in q:
         # A recommendation can itself carry an explicit age or location.
         from profile import extract
         info.update(extract(q))

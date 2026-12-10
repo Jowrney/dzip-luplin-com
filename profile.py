@@ -29,7 +29,53 @@ INTAKE_LABELS = {
 FIELDS.update(INTAKE_LABELS)
 REGION = "(" + "|".join(REGIONS) + ")"
 
-def extract(text):
+AREA_NAMES = {
+    "서울": "서울시 서울특별시", "부산": "부산시 부산광역시", "대구": "대구시 대구광역시",
+    "인천": "인천시 인천광역시", "광주": "광주광역시", "대전": "대전시 대전광역시",
+    "울산": "울산시 울산광역시", "세종": "세종시 세종특별자치시", "경기": "경기도",
+    "강원": "강원도 강원특별자치도", "충북": "충청북도", "충남": "충청남도",
+    "전북": "전라북도 전북특별자치도", "전남": "전라남도", "경북": "경상북도",
+    "경남": "경상남도", "제주": "제주도 제주특별자치도",
+}
+AREA_CODE = {name: code for code, names in AREA_NAMES.items() for name in [code, *names.split()]}
+PLACE = r"(?P<place>" + "|".join(sorted(AREA_CODE, key=len, reverse=True)) + r")"
+PLACE += (r"(?:(?:에(?:서)?)?\s*(?P<live>거주(?:자|\s*중|해요|합니다|하고\s*있(?:어요|습니다))?"
+          r"|살아요|살고\s*있(?:어요|습니다)|삽니다)"
+          r"|(?:을|를|에서|으로|로)?\s*(?P<want>희망(?:해요|합니다)?|원해요))?")
+AGE = r"(?:만\s*)?(?P<age>[1-9][0-9]{0,2})\s*(?:세|살)"
+SEPARATOR = r"(?:이고|이고요)?\s*[,·/]?\s*"
+SHORT_PROFILES = tuple(re.compile(r"(?:저는\s*)?" + body + r"(?:입니다|이에요|예요|이요|요)?[.!]?")
+                       for body in (AGE + SEPARATOR + PLACE, PLACE + SEPARATOR + AGE, PLACE))
+
+def compact_profile(text, location_field="region"):
+    """Read a complete age/location introduction or a single place answer."""
+    text = text.strip()
+    for pattern in SHORT_PROFILES:
+        match = pattern.fullmatch(text)
+        if not match:
+            continue
+        age = match.groupdict().get("age")
+        if age and int(age) >= 120:
+            return {}
+        location = "residence" if match["live"] else "region" if match["want"] else location_field
+        facts = {location: AREA_CODE[match["place"]]}
+        if age:
+            return {"age": int(age), **facts}
+        return facts
+    return {}
+
+def new_profile_facts(text, pending_field=None):
+    """Recognize a standalone new introduction, after giving the current question priority."""
+    if pending_field in ("age", "registryAgeAtNotice", "registryAgeAtContract",
+                         "residence", "region", "registryResidencePeriod"):
+        return {}
+    facts = compact_profile(text)
+    return facts if "age" in facts else {}
+
+def extract(text, location_field="region"):
+    short = compact_profile(text, location_field)
+    if short:
+        return short
     p = {}
     m = re.search(r"(?<!\d)(\d{1,3})\s*(?:세|살)(?!대)", text)
     if m and 0<int(m[1])<120:

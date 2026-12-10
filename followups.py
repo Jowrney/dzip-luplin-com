@@ -2,7 +2,7 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-from profile import AMOUNT_LABELS, BOOL_FIELDS, FIELDS, INTAKE_LABELS, INTAKE_OPTIONS, extract
+from profile import AMOUNT_LABELS, BOOL_FIELDS, FIELDS, INTAKE_LABELS, INTAKE_OPTIONS, compact_profile, extract
 from decision import APPLICANT, RESIDENCY
 
 # These answers depend on the selected notice and income assessment group.
@@ -46,6 +46,28 @@ UNKNOWN = {"모름", "잘몰라요", "몰라요", "잘모르겠어요", "모르�
            "잘모름", "모르겠는데요", "금액을몰라요", "모르겠음", "건너뛸게요",
            "잘모르겠습니다", "나중에확인할게요"}
 RANK_UNKNOWN = {"순위를잘모르겠어요","순위를모르겠어요","순위를몰라요","제순위를모르겠어요"}
+MAX_WON = 10**14
+# Short replies in 원 and 만원 are both common when entering income or assets.
+# Zero gives the same amount in both units.
+UNITLESS_WON_THRESHOLD = 100_000
+
+def bare_amount(text):
+    value = re.sub(ENDING + r"$", "", text.strip().rstrip(".!。")).strip()
+    if not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)", value):
+        return None
+    digits = value.replace(",", "")
+    if len(digits) > 15:
+        return None
+    number = int(digits)
+    return number if number <= MAX_WON else None
+
+def money_clarification(field, text):
+    """Return possible (원, 만원) interpretations, both converted to won."""
+    if field in MONEY:
+        number = bare_amount(text)
+        if number is not None and 0 < number < UNITLESS_WON_THRESHOLD:
+            return number, number * 10_000
+    return None
 
 def amount(text):
     """Require an explicit unit. Never infer 원 or 만 원 from a bare number."""
@@ -57,7 +79,7 @@ def amount(text):
     try:
         parts = re.findall(r"([\d,]+(?:\.\d+)?)([가-힣]+)", value)
         total = sum(Decimal(n.replace(",","")) * scales[u] for n,u in parts)
-        if total == total.to_integral_value() and 0 <= total <= 10**14:
+        if total == total.to_integral_value() and 0 <= total <= MAX_WON:
             return int(total)
     except (InvalidOperation, ValueError, KeyError):
         pass
@@ -93,6 +115,8 @@ def parse_field(field, text, prompt=""):
     elif field in ("age","registryAgeAtNotice","registryAgeAtContract"):
         match = re.fullmatch(r"(?:만)?(\d{1,3})(?:세|살)?" + ENDING, token)
         if match and 0 < int(match[1]) < 120: return {field:int(match[1])}
+        introduction = compact_profile(text)
+        if "age" in introduction: return {field:introduction["age"]}
     elif field == "home":
         if token in YES | NO:
             # Preserve polarity for both '주택이 있으신가요?' and '무주택이신가요?'.
@@ -132,9 +156,10 @@ def parse_field(field, text, prompt=""):
             if token==normalized(value): return {field:value}
     elif field in MONEY:
         value = amount(text)
-        if value is None and "원 단위" in prompt and re.fullmatch(r"\d+(?:,\d{3})*",token):
-            digits=token.replace(",","")
-            if len(digits)<=15 and int(digits)<=10**14: value=int(digits)
+        if value is None and "원 단위" in prompt:
+            bare = bare_amount(text)
+            if bare is not None and (bare == 0 or bare >= UNITLESS_WON_THRESHOLD):
+                value = bare
         if value is None and token in {"없어요","없습니다","없음"}: value = 0
         if field in ("assessmentCar","ownCar","combinedCar") and re.fullmatch(r"(?:자동차|차량|차)(?:가|는|은)?(?:없어요|없습니다|없음)",token):
             value=0
@@ -158,11 +183,12 @@ def stated_assessment(text):
                 result["priorityGroup"]=group
         count=re.fullmatch(r"(?:본인|저)(?:과|와|[+·])(?:심사대상)?부모(?:님)?(?:를)?(?:합해|포함해|포함|합산)?(?:총)?(\d{1,2})명"+ENDING,value)
         if count and 1<=int(count[1])<=30: result["combinedCount"]=int(count[1])
-    scope_pattern=r"(본인\s*(?:과|[+·])\s*부모(?:님)?(?:\s*합산)?|저와\s*부모님|본인|제)"
-    label_pattern=r"(심사\s*월평균\s*소득|월평균\s*소득|총\s*자산|자동차\s*가액|차량\s*가액)"
+    joint=r"(?:(?:본인|저)\s*(?:과|와|[+·])\s*(?:심사\s*대상\s*)?부모(?:님)?|부모(?:님)?\s*(?:와|과|[+·])\s*(?:본인|저))"
+    scope_pattern=r"(" + joint + r"(?:\s*합산)?|본인|제)"
+    label_pattern=r"((?:심사\s*)?월\s*(?:평균\s*)?소득|총\s*자산|자동차\s*가액|차량\s*가액)"
     figure=r"((?:[\d,]+(?:\.\d+)?\s*(?:억\s*원?|천만\s*원?|백만\s*원?|만\s*원?|천\s*원|원)\s*)+|없어요|없습니다|없음)"
     for m in re.finditer(scope_pattern+r"(?:의)?\s*"+label_pattern+r"(?:은|는|이|가)?\s*"+figure,text):
-        if re.match(r"\s*(?:이하|이상|기준|한도|보다|미만|초과)",text[m.end():]): continue
+        if re.match(r"\s*(?:이하|이상|기준|한도|보다|미만|초과|이면|이라면|(?:인|일)\s*(?:경우|때))",text[m.end():]): continue
         who,label,raw=m.groups()
         prefix="combined" if "부모" in who else "own"
         metric="Income" if "소득" in label else "Assets" if "자산" in label else "Car"
@@ -170,9 +196,70 @@ def stated_assessment(text):
         if value is not None: result[prefix+metric]=value
     return result
 
+def is_question(text):
+    return bool(re.search(r"[?？]|(?:인가요|되나요|있나요|얼마예요|언제예요|되죠|되니|할까요)[.!]?$", text)
+                or re.search(r"(?:지도|위치|법령|법적\s*근거|제\s*\d+\s*조|기준|한도|금액|보증금|임대료|월세)"
+                             r".{0,45}(?:얼마|어디|(?:알려|보여|찾아|설명해)\s*(?:줘|주세요|줄래))", text))
+
+PARENT = r"(?:부모(?:님)?|아버지|어머니|엄마|아빠)"
+SELF = r"(?:본인|저|제)"
+JOINT = (r"(?:" + SELF + r"(?:와|과|[+·])(?:심사대상)?부모(?:님)?"
+         r"|부모(?:님)?(?:와|과|[+·])" + SELF + r")")
+MONTHLY_CORRECTION = re.compile(
+    r"(?:(?P<joint>" + JOINT + r")(?:의|를|을)?(?:합산|합계)?|(?P<own>본인|저|제)(?:만|의)?)?"
+    r"(?:심사)?월(?:평균)?소득(?:은|는|이|을|를)?(?P<amount>[\d,.억원천백만]+)"
+    r"(?:으로|로)?(?:정정|수정)(?:할게요|해요|합니다|해주세요|해줘|이요|요)?[.!]?$"
+)
+
+def corrected_monthly_income(field, text, assessment):
+    """Correct an explicitly named monthly income, never the current asset/car answer."""
+    match = MONTHLY_CORRECTION.fullmatch(normalized(text))
+    if not match:
+        return {}
+    value = amount(match["amount"])
+    if value is None:
+        return {}
+    if match["joint"]:
+        target = "combinedIncome"
+    elif match["own"]:
+        target = "ownIncome"
+    elif field == "combinedCount" or (field in MONEY and field.startswith(("combined", "own"))):
+        target = "combinedIncome" if field.startswith("combined") else "ownIncome"
+    else:
+        target = {2: "combinedIncome", 3: "ownIncome"}.get((assessment or {}).get("rank"))
+    return {target: value} if target else {}
+
+def scoped_money_field(field, prompt):
+    if field not in MONEY:
+        return None
+    if not field.startswith("assessment"):
+        return field
+    if "본인" in prompt:
+        metric = {"assessmentMonthlyIncome": "Income", "assessmentAssets": "Assets", "assessmentCar": "Car"}[field]
+        return ("combined" if "부모" in prompt else "own") + metric
+    return None
+
+def money_scope_mismatch(field, text, prompt=""):
+    """A partial or differently scoped amount must not answer the current money question."""
+    scoped = scoped_money_field(field, prompt)
+    if not scoped or is_question(text):
+        return False
+    combined = scoped.startswith("combined")
+    value = normalized(text)
+    if not re.search(r"\d", value):
+        return False
+    # Require a money expression, not an unrelated utterance about a parent.
+    if not re.search(r"\d(?:원|만|천|억)|소득|월급|자산|가액|만\d", value):
+        return False
+    if re.search(JOINT, value):
+        return not combined and scoped not in stated_assessment(text)
+    if re.search(PARENT, value):
+        return True
+    return combined and bool(re.match(r"(?:저는|제가|제(?:가|것|명의|월|소득|자산|차)|본인)", value))
+
 def consume(field, prompt, text):
     """Return explicit facts and whether the utterance answers a pending question."""
-    if re.search(r"\?|(?:인가요|되나요|있나요|얼마예요|언제예요|되죠|되니|할까요)[.!]?$", text):
+    if is_question(text) or money_scope_mismatch(field, text, prompt):
         return {}, False
     token=normalized(text)
     if token in RANK_UNKNOWN:
@@ -183,7 +270,7 @@ def consume(field, prompt, text):
         if field=="rank": return {"rankUnknown":True},True
         if field=="priorityGroup": return {field:"모름","deferredFields":[field]},True
         return {"deferredFields":[field]},True
-    facts = extract(text)
+    facts = extract(text, location_field="residence" if field=="residence" else "region")
     facts.update(stated_assessment(text))
     direct = parse_field(field, text, prompt) if field else {}
     if field in ("assessmentFamilySize","combinedCount") and direct:
@@ -191,7 +278,7 @@ def consume(field, prompt, text):
     if field=="householdHome" and direct:
         facts.pop("home",None)
     facts.update(direct)
-    return facts, bool(direct or (field and field in facts))
+    return facts, bool(direct or field in facts or scoped_money_field(field, prompt) in facts)
 
 def merge(profile, assessment, facts):
     rank_fields=("assessmentFamilySize","assessmentMonthlyIncome","assessmentAssets","assessmentCar")

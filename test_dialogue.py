@@ -33,9 +33,10 @@ class DialogueFixture(unittest.TestCase):
         self.restart()
         self.enterContext(patch.object(models, "available", return_value=None))
         outcome = {"text": "가상 모델의 테스트 응답입니다.", "sources": [], "decision": "확인필요",
-                   "status": "검증 완료", "provider": "openai", "model": "fixture-model"}
+                   "status": "검증 완료", "provider": "qwen", "model": "fixture-model"}
         self.model = self.enterContext(patch.object(models, "analyze", return_value=[{"event": "result", "models": [outcome]}]))
         self.sol = self.enterContext(patch.object(models, "Sol", side_effect=AssertionError("external Sol call")))
+        self.openai = self.enterContext(patch.object(models, "OpenAIResponses", side_effect=AssertionError("unexpected OpenAI call")))
         self.qwen = self.enterContext(patch.object(models, "Qwen", side_effect=AssertionError("external Qwen call")))
         self.expected_model_calls = 0
         self.addCleanup(self.check_model_calls)
@@ -43,6 +44,7 @@ class DialogueFixture(unittest.TestCase):
     def check_model_calls(self):
         self.assertEqual(self.model.call_count, self.expected_model_calls)
         self.sol.assert_not_called()
+        self.openai.assert_not_called()
         self.qwen.assert_not_called()
 
     def restart(self):
@@ -392,8 +394,7 @@ class DialogueTests(DialogueFixture):
         chosen = self.open_seoul()
         confirmation = self.click(self.choice(chosen, r"^무주택이에요$"))
         offer = self.click(self.choice(confirmation, r"자세히|심층"))
-        provider_menu = self.click(self.choice(offer, r"AI 답변"))
-        consent = self.choice(provider_menu, r"^OpenAI(?!.*(?:비교|Qwen))")
+        consent = self.choice(offer, r"^AI 답변 받기$")
         self.chat("처음부터")
         self.click(consent)
         self.assertFalse(self.state().get("job"))
@@ -419,20 +420,19 @@ class DialogueTests(DialogueFixture):
         self.assertNotEqual(fresh_consent["extra"], consent["extra"])
         self.click(consent)
         self.model.assert_not_called()
-        selection = self.click(fresh_consent)
-        notice = msg(offer) + " " + msg(selection)
+        notice = msg(offer)
         self.assertRegex(notice, r"전송|보내|보냅")
         self.assertRegex(notice, r"조건|소득|프로필")
-        self.model.assert_not_called()
-        provider = self.choice(selection, r"^OpenAI(?!.*(?:비교|Qwen))")
+        self.assertIn("Qwen", notice)
         self.expected_model_calls = 1
-        self.click(provider)
+        self.click(fresh_consent)
         # Wait for the real session job, which runs only the local analysis double.
         for future, _ in self.store.jobs.values():
             future.result(timeout=3)
-        self.click(provider)
+        self.click(fresh_consent)
         self.model.assert_called_once()
         self.assertEqual(self.model.call_args.args[0], SEOUL)
+        self.assertEqual(self.model.call_args.kwargs["mode"], "qwen")
 
     def test_original_evidence_repeats_the_verified_answer_for_each_question(self):
         self.open_seoul()
