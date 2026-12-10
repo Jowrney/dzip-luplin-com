@@ -302,6 +302,19 @@ class DialogueTests(unittest.TestCase):
             with self.subTest(question=other):
                 self.assertNotEqual(intent(other), intent("임대료는 얼마인가요?"))
 
+    def test_deposit_conversion_rate_is_only_applied_in_its_documented_direction(self):
+        self.open_seoul()
+        answer = msg(self.chat("보증금 전환이율은?"))
+        for fact in ("보증금", "월 임대료를 낮출 때", "연 6%", "기본 월 임대료의 최대 60%",
+                     "하한기준액", "실제 적용 시점", "공고문 2쪽"):
+            self.assertIn(fact, answer)
+        self.assertNotRegex(answer, r"시세|40%|50%")
+        for query in ("보증금을 월세로 전환할 때 이율은?", "보증금 대출 전환이율은?"):
+            with self.subTest(question=query):
+                missing = msg(self.chat(query))
+                self.assertIn("확인할 수 없", missing)
+                self.assertNotIn("%", missing)
+
 
 if __name__ == "__main__":
     unittest.main()

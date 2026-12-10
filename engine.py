@@ -85,6 +85,9 @@ def intent(q):
     if re.search("접수|마감|일정|신청처|신청.?방법|신청.?장소|청약.*언제|신청.*언제",q): return "신청"
     if re.search("소득|연봉|자산|자동차",q) and re.search(r"[1-9]\s*순위",q): return "순위"
     plain=compact(q)
+    if "전환" in plain and re.search(r"이율|금리|전환율|전환률|몇[%퍼]|몇프로",plain):
+        if re.search(r"보증금|임대료|월세",plain) or re.search(r"전환(?:이율|금리)",plain):
+            return "전환이율"
     if (re.search(r"임대료|월세|보증금",plain) and
             not re.search(r"전환|증액|감액|인상|갱신|재계약|납부|납입|수납|결제|자동이체|계좌|고지|반환|연체",plain) and
             re.search(r"얼마|금액|시세|몇[퍼%]|(?:임대료|월세|보증금)(?:은|는)?[?!.]*$",plain)):
@@ -99,7 +102,7 @@ FACETS = {
 }
 def pick_pages(c,nid,q,kind,deep=False,interactive=False):
     ds=searcher(c.gen)
-    simple = kind in STAGES or kind in ("서류목록","임대금액")
+    simple = kind in STAGES or kind in ("서류목록","임대금액","전환이율")
     mode = "bm25" if simple or interactive else "hybrid"
     if kind in STAGES:
         add = {"신청":"모집일정 청약신청 신청접수 신청일시 신청방법 후순위", "서류":"온라인 대상자 서류제출 일정",
@@ -107,6 +110,8 @@ def pick_pages(c,nid,q,kind,deep=False,interactive=False):
         queries = [q+" "+add]
     elif kind=="임대금액":
         queries=[q+" 임대조건 시중 시세 임대보증금 월임대료 주택내역"]
+    elif kind=="전환이율":
+        queries=[q+" 임대보증금 월임대료 전환한도 증액 전환이율 실제 적용 시점"]
     else:
         queries = [q]+FACETS.get(kind,[])
         if deep:
@@ -453,6 +458,36 @@ def rent_terms(pages,diag,q):
                 text.append("원하는 주택의 금액은 공고에 안내된 첨부 ‘주택내역’에서 확인해 주세요.")
             return make_answer("\n".join(text),[page],diag)
 
+def rent_conversion_rate(pages,diag,q):
+    """Keep the direction, annual rate and limit attached to the same clause."""
+    plain=compact(q)
+    if re.search(r"대출|상환|융자|연체|대여|보증보험",plain):
+        return make_answer("공고의 임대조건에서 질문하신 금융상품이나 비용의 전환이율을 확인할 수 없어요.",[],diag)
+    reverse=re.search(r"감액|반대|역전환|보증금(?:을|이)?(?:줄|낮|내리|내려|깎)"
+                      r"|(?:월세|임대료)(?:를|가)?(?:늘|높|올리|올려|오르)"
+                      r"|보증금(?:을|에서|→)?(?:월세|월?임대료)(?:로|전환)"
+                      r"|(?:월세|임대료)로(?:임대)?보증금",plain)
+    for page in pages:
+        for row in page.records:
+            clause=compact(row.text)
+            if "임대조건" not in compact(row.section) or "임대보증금-월임대료전환" not in clause:
+                continue
+            step=re.search(r"임대보증금을([\d,.]+만?원)단위로증액하여월임대료를낮출",clause)
+            rate=re.search(r"\(증액전환이율\)연(\d+(?:\.\d+)?%)",clause)
+            cap=re.search(r"\(전환한도\)기본월임대료의최대(\d+(?:\.\d+)?%)를보증금으로전환",clause)
+            if not (step and rate and cap): continue
+            if reverse:
+                return make_answer("이 조항에서는 보증금을 줄이고 월 임대료를 높이는 방향의 전환이율을 확인할 수 없어요.",[page],diag)
+            text=[f"보증금을 {step[1]} 단위로 늘려 월 임대료를 낮출 때 적용하는 전환이율은 연 {rate[1]}예요.",
+                  f"기본 월 임대료의 최대 {cap[1]}까지 보증금으로 전환할 수 있어요."]
+            if "월임대료는주택별월임대료하한기준액이하로낮아질수없음" in clause:
+                text.append("월 임대료를 주택별 하한기준액 이하로 낮출 수는 없어요.")
+            if any(r.section==row.section and "전환이율,하한기준액등은실제적용시점에변동" in compact(r.text)
+                   for r in page.records):
+                text.append("전환이율과 하한기준액은 실제 적용 시점에 달라질 수 있어요.")
+            return make_answer(" ".join(text),[page],diag)
+    return make_answer("확인한 공고 원문에서 해당 방향의 전환이율과 적용 단위를 확인할 수 없어요.",[],diag)
+
 def document_list(c,nid,q,pages,diag):
     """Keep document names with the audience assigned by the same table."""
     groups=["대학생","취업준비생","예비신혼부부","신혼부부","고령자","한부모","수급자","차상위","대리인"]
@@ -590,6 +625,8 @@ def consult(nid,q,profile=None,clock=None,deep=False,interactive=False):
         result=document_list(c,nid,q,pages,diag)
     elif kind=="임대금액":
         result=rent_terms(pages,diag,q) or detail_answer(pages,diag,q,profile)
+    elif kind=="전환이율":
+        result=rent_conversion_rate(pages,diag,q)
     elif kind=="법령":
         basis,laws,ld=law_search(c,n,q,clock,interactive)
         text=f"게시일 {basis['posted']} · 원 공고일 {basis['basis'] or '미확인'}"
