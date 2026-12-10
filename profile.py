@@ -5,7 +5,10 @@ REGIONS = "서울 부산 대구 인천 광주 대전 울산 세종 경기 강원
 FIELDS = {"age":"나이", "marriage":"혼인", "income":"연봉", "home":"주택", "residence":"거주지",
           "region":"희망 지역", "family":"가구원", "student":"재학", "job":"취업 상태",
           "applicantKind":"신청 주체","registryAgeAtNotice":"공고일 등본상 만 나이",
-          "registryAgeAtContract":"계약일 등본상 만 나이","registryResidencePeriod":"등본상 거주 요건"}
+          "registryAgeAtContract":"계약일 등본상 만 나이","registryResidencePeriod":"등본상 거주 요건",
+          "rank":"확인 중인 순위","rankUnknown":"순위 미확인","priorityGroup":"우선 자격",
+          "assessmentFamilySize":"이번 순위의 심사 인원","assessmentMonthlyIncome":"심사 월평균소득",
+          "assessmentAssets":"심사 총자산","assessmentCar":"심사 자동차가액"}
 REGION = "(" + "|".join(REGIONS) + ")"
 
 def extract(text):
@@ -41,8 +44,8 @@ def extract(text):
         p["student"]="해당 없음"
     if re.search(r"취업준비생(?:이에요|입니다)|미취업(?:이에요|입니다)",text):
         p["job"]="미취업"
-    m=re.search(r"([1-9])\s*인\s*가구",text)
-    if m: p["family"]=int(m[1])
+    m=re.search(r"(?<!\d)(\d{1,2})\s*인\s*가구|(?:가구원|가족)\s*(?:수)?\s*(?:은|는|이)?\s*(?:총\s*)?(\d{1,2})\s*명",text)
+    if m and 1<=int(m[1] or m[2])<=30: p["family"]=int(m[1] or m[2])
     if re.search(r"개인\s*자격으로\s*신청(?:해요|합니다|할게요)",text): p["applicantKind"]="개인"
     for word,field in (("공고일","registryAgeAtNotice"),("계약일","registryAgeAtContract")):
         age=re.search(word+r"(?:에|의)?\s*(?:주민등록표|등본)상\s*만\s*(\d{1,3})\s*(?:세|살)",text)
@@ -58,6 +61,11 @@ def summary(p):
         if k=="income": parts.append(f"연봉 {v:,}만 원")
         elif k=="age": parts.append(f"{v}세")
         elif k=="family": parts.append(f"{v}인 가구")
+        elif k=="rank": parts.append(f"{v}순위")
+        elif k=="rankUnknown": parts.append("순위 미확인")
+        elif k=="assessmentFamilySize": parts.append(f"심사 인원 {v}명")
+        elif k in ("assessmentMonthlyIncome","assessmentAssets","assessmentCar"):
+            parts.append(f"{FIELDS[k]} {v:,}원")
         elif k in ("registryAgeAtNotice","registryAgeAtContract"): parts.append(f"{FIELDS[k]} {v}세")
         elif k in ("residence","region"): parts.append(f"{FIELDS[k]} {v}")
         else: parts.append(str(v))

@@ -17,8 +17,8 @@ def stage():
     release="r"+datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")+secrets.token_hex(2)
     files = [APP / name for name in (
         "acceptance.py", "corpus.py", "credentials.py", "decision.py", "dialogue.py",
-        "engine.py", "models.py", "profile.py", "retrieval.py", "server.py", "settings.py",
-        "test_decision.py", "update.py", "update_sources.py", "update_test.py", "worker.mjs",
+        "eligibility.py", "engine.py", "followups.py", "models.py", "profile.py", "retrieval.py", "server.py", "settings.py",
+        "test_decision.py", "test_dialogue.py", "update.py", "update_sources.py", "update_test.py", "worker.mjs",
         "README.md", "README_UPDATE.md", "run.ps1", "static/app.js", "static/index.html",
         "static/style.css", "ops/hosted.py", "ops/public_gateway.py", "ops/Start-Native.ps1",
         "ops/server_check.py", "ops/deploy-config.ps1",

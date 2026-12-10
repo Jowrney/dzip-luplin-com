@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import statistics
@@ -96,7 +97,7 @@ def bench(key,func,extract):
                                   for k in ("searchMs","firstEvidenceMs","arrivalMs")},"raw":series}
     return val
 
-def main():
+def main(report_dir=RUNTIME/"reports"):
     t=tempfile.TemporaryDirectory(prefix="dzip-accept-",ignore_cleanup_errors=True)
     root=Path(t.name)
     client=Client(root)
@@ -152,7 +153,15 @@ def main():
         menu=buttons(r)
         check(1<=len(menu)<=3 and "1️⃣" in msg(r) and menu[0]["label"]==menu[0]["messageText"]=="1번 공고","추천 목록 형식")
         s=client.click(menu[0])
-        check(all(v in msg(s) for v in ("1번 공고","36세","미혼","거주지 서울","희망 지역 전국","5,000","확인필요","접수")) and msg(s).count("?")==1,"선택 조건 및 질문")
+        selected=msg(s)
+        check(all(v in selected for v in ("1번 공고",c.notices[SEOUL]["title"],"36세","미혼","거주지 서울","희망 지역 전국","5,000","접수")),"선택 공고와 입력 조건")
+        pages=(c.page(SEOUL,k) for k,v in c.bundle(SEOUL)[0].items() if v["page"]==3)
+        basis=next(page for page in pages if page.attachment==1)
+        source_label=basis.label.removeprefix(c.notices[SEOUL]["title"]+" ")
+        check(any("출처" in line and source_label in line for line in selected.splitlines()) and "무주택" in selected,
+              "무주택 자격 조건과 선택 공고의 3쪽 출처")
+        questions=[line for line in selected.splitlines() if "?" in line]
+        check(selected.count("?")==1 and re.search(r"(본인|신청자).*(주택|집)|(무주택)",questions[0]),"미확인 주택 상태에 대한 질문 하나")
         flow.update(btn=buttons(s)[0],sel=msg(s),menu=menu)
         return msg(s),"카카오 로컬 웹훅, 실제 목록·선택 버튼"
     def test7():
@@ -281,8 +290,8 @@ def main():
         client.close();t.cleanup()
     REPORT["commonConfig"]={"before":before,"after":sha(shared) if shared.exists() else None}
     REPORT["runAt"]=datetime.now().astimezone().isoformat()
-    out=RUNTIME/"reports";out.mkdir(parents=True,exist_ok=True)
-    (out/"acceptance.json").write_text(json.dumps(REPORT,ensure_ascii=False,indent=2),encoding="utf8")
+    report_dir.mkdir(parents=True,exist_ok=True)
+    (report_dir/"acceptance.json").write_text(json.dumps(REPORT,ensure_ascii=False,indent=2),encoding="utf8")
     return int(not all(row["passed"] for row in REPORT["cases"]))
 
 if __name__=="__main__":
@@ -293,4 +302,6 @@ if __name__=="__main__":
         with patch("models.Sol.__enter__",offline):
             serve(0)
     else:
-        raise SystemExit(main())
+        parser=argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--report-dir",type=Path,default=RUNTIME/"reports",help="Directory for acceptance.json")
+        raise SystemExit(main(parser.parse_args().report_dir))
