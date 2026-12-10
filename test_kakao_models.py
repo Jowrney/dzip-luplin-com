@@ -38,12 +38,12 @@ class KakaoModelTests(DialogueFixture):
                            "claims": [{"text": "4,576,036원", "refs": [key]}]}, ensure_ascii=False)
 
     def assert_qwen_offer(self, offer):
-        self.assertRegex(msg(offer), r"전송|보내|보냅")
-        self.assertRegex(msg(offer), r"조건|소득|프로필")
-        self.assertIn("Qwen", msg(offer))
+        visible = self.visible_text(offer)
+        self.assertRegex(visible, r"전송|보내|보냅")
+        self.assertRegex(visible, r"조건|소득|프로필")
+        self.assertIn("Qwen", visible)
         labels = [b["label"] for b in buttons(offer)]
         self.assertNotRegex(msg(offer) + str(labels), r"OpenAI|두 모델 비교|Qwen으로 받기")
-        self.choice(offer, r"원문 근거")
         button = self.choice(offer, r"^AI 답변 받기$")
         self.assertEqual((button["action"], button["messageText"]), ("message", AI_LABEL))
         self.assertTrue(button["extra"]["deep"])
@@ -52,10 +52,7 @@ class KakaoModelTests(DialogueFixture):
         return button
 
     def offer(self, user):
-        self.open_seoul(user)
-        local = self.chat("3순위 소득은 얼마예요? 연락 메모 qa-person@example.invalid", user)
-        self.assertIn("4,576,036원", msg(local))
-        return self.click(self.choice(local, r"자세히|심층"), user)
+        return self.completed_seoul(user)
 
     def finished(self, initial, user):
         for future, _ in list(self.store.jobs.values()):
@@ -64,21 +61,24 @@ class KakaoModelTests(DialogueFixture):
         return self.click(status[0], user) if status else initial
 
     def assert_local_income_evidence(self, response, user):
-        if "3쪽" not in msg(response):
-            response = self.click(self.choice(response, r"원문 근거"), user)
-        self.assertIn("4,576,036원", msg(response))
-        self.assertRegex(msg(response), r"출처[^\n]*공고문 3쪽")
+        if "3쪽" not in self.visible_text(response):
+            response = self.original_from(response, user)
+        visible = self.visible_text(response)
+        self.assertIn("3순위", visible)
+        self.assertRegex(visible, r"월평균소득|4,576,036원")
+        self.assertRegex(visible, r"공고문 3쪽")
 
     def test_only_fresh_consent_calls_qwen_once_and_shares_public_context(self):
         user = "synthetic-private-fixture"
         offer = self.offer(user)
         button = self.assert_qwen_offer(offer)
-        self.assert_local_income_evidence(self.click(self.choice(offer, r"원문 근거"), user), user)
+        self.assert_local_income_evidence(self.original_from(offer, user), user)
         self.chat(AI_LABEL, user)
         self.chat(AI_LABEL, user, {"deep": button["extra"]["deep"]})
         self.model.assert_not_called()
         self.provider.turn.assert_not_called()
-        button = self.assert_qwen_offer(self.chat("자세히", user))
+        self.chat("처음부터", user)
+        button = self.assert_qwen_offer(self.offer(user))
         self.expected_model_calls = 1
         with ThreadPoolExecutor(max_workers=2) as workers:
             requests = [workers.submit(self.click, button, user) for _ in range(2)]
@@ -90,6 +90,7 @@ class KakaoModelTests(DialogueFixture):
         self.assertEqual(len(self.store.jobs), 1)
         self.provider.turn.assert_called_once()
         self.assertIn("qwen", msg(result).lower())
+        self.assertIn("4,576,036원", self.visible_text(result))
         self.assert_local_income_evidence(result, user)
         payload = self.provider.turn.call_args.args[0]
         for private in (user, self.store.uid(BOT, user), "qa-person@example.invalid", "clientExtra"):
@@ -115,27 +116,43 @@ class KakaoModelTests(DialogueFixture):
         self.assertFalse(self.state("expired").get("id"))
         self.model.assert_not_called()
 
-    def test_all_legacy_offers_and_model_buttons_lead_back_to_new_disclosure(self):
+    def test_old_intermediate_signed_consent_and_model_buttons_cannot_start_a_job(self):
         deep, confirm = "synthetic-old-offer", "synthetic-old-choice"
-        old_buttons = [(AI_LABEL, {"deep": deep})] + [
+        old_buttons = [(AI_LABEL, {"deep": deep}),
+                       (AI_LABEL, {"deep": deep, "provider": "qwen", "confirm": confirm})] + [
             (label, {"deep": deep, "provider": mode, "confirm": confirm}) for label, mode in OLDER_CHOICES.items()]
         for label, extra in old_buttons:
             with self.subTest(label=label):
                 self.open_seoul()
                 uid = self.store.uid(BOT, USER)
                 state = self.state()
-                state.update(offer=deep, providerTicket=confirm, job=None)
+                state.pop("finalFor", None)
+                state.update(offer=deep, offerProvider="qwen", providerTicket=confirm, job=None)
                 self.store.save(uid, state)
                 self.restart()
                 result = self.chat(label, extra=extra)
-                if AI_LABEL not in [b["label"] for b in buttons(result)]:
-                    result = self.click(self.choice(result, r"자세히"))
-                fresh = self.assert_qwen_offer(result)
-                self.assertNotEqual(fresh["extra"], extra)
+                self.assertNotIn(AI_LABEL, [b["label"] for b in buttons(result)])
+                self.assert_no_ai_offer(self.chat("자세히"))
                 self.assertFalse(self.state().get("job"))
                 self.model.assert_not_called()
                 self.provider.turn.assert_not_called()
                 self.chat("처음부터")
+
+    def test_preexisting_completed_eligibility_summary_survives_process_restart(self):
+        consent = self.assert_qwen_offer(self.offer(USER))
+        uid = self.store.uid(BOT, USER)
+        state = self.state()
+        state.pop("finalFor", None)
+        self.assertTrue(state["brief"])
+        self.assertFalse(state.get("pendingField"))
+        self.assertEqual(state["evidenceFor"], SEOUL)
+        self.store.save(uid, state)
+        self.restart()
+        self.expected_model_calls = 1
+        result = self.finished(self.click(consent), USER)
+        self.assertIn("4,576,036원", self.visible_text(result))
+        self.click(consent)
+        self.provider.turn.assert_called_once()
 
     def test_missing_qwen_key_and_provider_failures_keep_local_evidence(self):
         messages = (("키 누락", "키"), ("Qwen API HTTP 401", "인증"), ("Qwen API HTTP 403", "권한"),
@@ -200,15 +217,14 @@ class KakaoModelTests(DialogueFixture):
                 self.expected_model_calls += 1
                 result = self.finished(self.click(button, user), user)
                 self.assertEqual(self.provider.turn.call_count - previous, 2)
-                self.assertNotRegex(msg(result), r"987,654,321|nonexistent-evidence-line")
+                self.assertNotRegex(self.visible_text(result), r"987,654,321|nonexistent-evidence-line")
                 self.assert_local_income_evidence(result, user)
 
     def test_call_limit_rejects_invalid_values_and_caps_qwen_turns(self):
         user = "synthetic-invalid-limit"
-        self.open_seoul(user)
+        button = self.assert_qwen_offer(self.offer(user))
         for invalid in (0, 6, True, "1"):
             with self.subTest(invalid=invalid):
-                button = self.assert_qwen_offer(self.chat("자세히", user))
                 self.chat(AI_LABEL, user, {**button["extra"], "maxModelCalls": invalid})
                 self.assertFalse(self.state(user).get("job"))
                 self.model.assert_not_called()

@@ -88,31 +88,25 @@ class NoticeShortcutTests(DialogueFixture):
         self.assertFalse(self.state().get("id"))
         self.model.assert_not_called()
 
-    def test_list_issues_distinct_consent_for_each_notice_and_reuses_the_selected_job(self):
+    def test_previously_issued_list_and_per_notice_analysis_buttons_are_inactive(self):
         listing = self.chat("34세 미혼 서울 공고 추천")
-        ids = list(self.state()["ids"])
-        pick = self.click(self.choice(listing, r"^AI 답변 받기$"))
-        first = self.choice(pick, r"^1번 공고 분석$")
-        second = self.choice(pick, r"^2번 공고 분석$")
-        for response in (listing, pick):
-            visible = "\n".join(bubble["simpleText"]["text"] for bubble in response["template"]["outputs"])
-            self.assertIn("Qwen", visible)
-            self.assertRegex(visible, r"보내|보냅|전송")
-        self.assertNotEqual(first["extra"]["confirm"], second["extra"]["confirm"])
-        self.chat(first["messageText"], "other", first["extra"])
-        self.chat(second["messageText"], extra=first["extra"])
-        self.chat(first["messageText"])
-        self.model.assert_not_called()
-        self.assertFalse(self.state().get("id"))
-        self.expected_model_calls = 1
-        self.click(second)
-        for future, _ in list(self.store.jobs.values()):
-            future.result(timeout=3)
-        self.click(first)
-        self.click(second)
-        self.assertEqual(self.state()["id"], ids[1])
-        self.assertEqual(self.model.call_args.args[0], ids[1])
-        self.model.assert_called_once()
+        self.assert_no_ai_offer(listing)
+        uid = self.store.uid(BOT, USER)
+        state = self.state()
+        menu = state["menu"]
+        # Restore exactly the previous release's list menu and per-notice capabilities.
+        state["listAnalysisTickets"] = ["synthetic-row-" + str(i) for i in range(len(state["ids"]))]
+        self.store.save(uid, state)
+        self.restart()
+        for raw, extra in (("AI 답변 받기", {"aiMenu": menu}),
+                           ("1번 공고 분석", {"aiMenu": menu, "deep": menu, "provider": "qwen",
+                                           "confirm": state["listAnalysisTickets"][0]})):
+            response = self.chat(raw, extra=extra)
+            self.assertFalse(response.get("useCallback"))
+            self.assertNotIn("AI 답변 받기", [b["label"] for b in response["template"]["quickReplies"]])
+            self.assertFalse(self.state().get("id"))
+            self.assertFalse(self.state().get("job"))
+            self.model.assert_not_called()
 
 
 class CallbackSkillTests(DialogueFixture):
@@ -160,8 +154,7 @@ class CallbackSkillTests(DialogueFixture):
         return dialogue.skill(self.store, BOT, body, CLOCK, callback_ready=gate)
 
     def offer(self, user=USER):
-        self.open_seoul(user)
-        return self.chat("자세히", user)
+        return self.completed_seoul(user)
 
     def assert_ack(self, response):
         self.assertEqual(response.get("version"), "2.0")
@@ -201,6 +194,8 @@ class CallbackSkillTests(DialogueFixture):
     def test_source_other_user_and_expired_consent_never_trigger_callback_or_model(self):
         offer = self.offer()
         consent = self.choice(offer, r"^AI 답변 받기$")
+        if not any("원문 근거" in b["label"] for b in offer["template"]["quickReplies"]):
+            offer = self.chat("자세히")
         local = self.request(self.choice(offer, r"원문 근거"))
         self.assertIn("출처", msg(local))
         self.assertFalse(local.get("useCallback"))
@@ -233,36 +228,18 @@ class CallbackSkillTests(DialogueFixture):
         self.deliver.assert_not_called()
         self.assertIn("검증 답변", msg(self.request(consent)))
 
-    def test_direct_notice_answer_and_list_choice_bind_callback_to_selected_notice(self):
-        for from_list in (False, True):
-            with self.subTest(from_list=from_list):
-                user = "synthetic-list" if from_list else "synthetic-notice"
-                before = self.model.call_count
-                if from_list:
-                    listing = self.chat("34세 미혼, 서울 공고 추천", user)
-                    target = self.state(user)["ids"][0]
-                    choices = self.request(self.choice(listing, r"^AI 답변 받기$"), user=user)
-                    self.assertFalse(choices.get("useCallback"))
-                    consent = self.choice(choices, r"^1번 공고 분석$")
-                    self.assertEqual(self.model.call_count, before)
-                else:
-                    self.open_seoul(user)
-                    target = self.state(user)["id"]
-                    answer = self.chat("청약 접수는 언제인가요?", user)
-                    consent = self.choice(answer, r"^AI 답변 받기$")
-                self.entered.clear()
-                self.release.clear()
-                self.sent.clear()
-                self.delivery_done.clear()
-                self.expected_model_calls += 1
-                dest = OTHER_URL if from_list else URL
-                self.assert_ack(self.request(consent, user=user, url=dest))
-                self.finish_generation()
-                self.assertTrue(self.sent.wait(timeout=2))
-                self.assertTrue(self.delivery_done.wait(timeout=2))
-                self.assertEqual(self.deliver.call_args.args[0], dest)
-                self.assertEqual(self.state(user)["id"], target)
-                self.assertEqual(self.model.call_args.args[0], target)
+    def test_intermediate_schedule_and_detail_never_offer_analysis_or_use_the_incoming_callback(self):
+        self.open_seoul()
+        detail = self.chat("자세히")
+        self.assert_no_ai_offer(detail)
+        schedule = self.chat("청약 접수는 언제인가요?")
+        self.assert_no_ai_offer(schedule)
+        self.assertIn("5쪽", self.visible_text(schedule))
+        detail = self.request(self.choice(schedule, r"자세히"))
+        self.assert_no_ai_offer(detail)
+        self.assertFalse(detail.get("useCallback"))
+        self.model.assert_not_called()
+        self.deliver.assert_not_called()
 
     def test_invalid_callback_keeps_polling_and_failed_delivery_is_not_retried(self):
         for accepted_url, expected in (("https://example.invalid/callback", False), (URL, True)):

@@ -33,6 +33,8 @@ class Sessions:
         self.jobs_lock=threading.Lock()
         self.pool=ThreadPoolExecutor(max_workers=2)
         self.callback_counts={"accepted":0,"delivered":0,"failed":0,"superseded":0}
+        self.callback_inputs={"missing":0,"valid":0,"other":0,"kakao-rejected":0}
+        self.last_rejected_shape=None
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY,v BLOB NOT NULL)")
@@ -93,6 +95,13 @@ class Sessions:
         with self.jobs_lock:
             self.callback_counts[outcome] += 1
 
+    def observe_callback(self, value):
+        shape=kakao_callback.callback_shape(value)
+        with self.jobs_lock:
+            self.callback_inputs[shape["status"]]+=1
+            if shape["status"]=="kakao-rejected":
+                self.last_rejected_shape=shape
+
     def register_callback(self, key, url, ready, deadline):
         with self.jobs_lock:
             future = self.jobs[key][0]
@@ -124,16 +133,8 @@ def button(label,**extra):
 def reply(text,buttons=()):
     parts = [text] if isinstance(text,str) else list(text)
     buttons = list(buttons)[:10]
-    ai = next((b for b in buttons if b.get("extra",{}).get("aiMenu") or
-               b.get("label")=="AI 답변 받기" and b.get("extra",{}).get("provider")=="qwen"),None)
-    if ai and len(parts)<3 and not any("Qwen에" in line for line in parts):
-        if ai["extra"].get("aiMenu") and not ai["extra"].get("confirm"):
-            note = "AI 답변 받기를 누르면 분석할 공고를 고를 수 있어요. 공고 분석을 선택하면"
-        elif ai["extra"].get("aiMenu"):
-            note = "아래에서 원하는 공고의 분석 버튼을 누르면"
-        else:
-            note = "AI 답변 받기를 누르면"
-        parts.append("🤖 "+note+" 공고문 발췌, 질문 주제와 입력한 신청 조건을 Qwen에 보내 맞춤 안내를 받아요.")
+    if any(b.get("label")=="AI 답변 받기" and b.get("extra",{}).get("provider")=="qwen" for b in buttons):
+        parts.append("🤖 AI 답변 받기를 누르면 공고문 발췌, 질문 주제와 입력한 신청 조건을 Qwen에 보내 맞춤 안내를 받아요.")
     outputs = [{"simpleText":{"text":line[:1000]}} for line in parts[:3] if line]
     return {"version":"2.0","template":{"outputs":outputs,"quickReplies":buttons}}
 
@@ -157,34 +158,44 @@ def render(a,title="",limit=1000):
     if len(body)>budget: body=body[:max(0,budget-1)].rstrip()+"…"
     return (body+"\n\n"+footer)[:limit]
 
-def question_buttons(s,answer):
+def question_buttons(s,answer,final=False):
     follow=answer.get("followUp")
     field=answer.get("nextField") or question_field(follow)
     choices=answer.get("choices") or CHOICES.get(field,())
     labels=list(choices) if follow else []
     s.update(follow=follow,pendingField=field if follow else None,
              choices=labels,ticket=token() if labels else None)
-    return current_buttons(s)
+    return current_buttons(s,final)
 
-def current_buttons(s):
+def current_buttons(s,final=False):
     buttons=[button(label,ticket=s["ticket"]) for label in s.get("choices",[]) if s.get("ticket")]
+    if final and is_final_summary(s):
+        buttons.insert(0,qwen_button(s))
     if not s.get("follow") and s.get("assessment",{}).get("deferredFields"):
         buttons.append(button("미확인 항목 다시 보기"))
-    if s.get("offerProvider") == "qwen" and s.get("offer") and s.get("providerTicket"):
-        buttons.append(qwen_button(s))
     return buttons+[button("자세히"),button("다른 공고 찾기"),button("새 상담 시작")]
 
-def remember(s,question,answer,brief=False,source_title=""):
+def remember(s,question,answer,brief=False,source_title="",summary_turn=True):
     from models import public_question
     if answer.get("assessmentRank") in (1,2,3):
         merge(s["profile"],s.setdefault("assessment",{}),{"rank":answer["assessmentRank"]})
     # Keep only the current button's verified local answer within the session TTL.
     # Re-running a privacy-minimized model topic can land on a different PDF page.
     evidence=render({**answer,"followUp":None},source_title)
-    s.update(question=public_question(question),brief=brief,
-             evidence=evidence[:1000],evidenceFor=s["id"])
-    renew_qwen_offer(s)
-    return question_buttons(s,answer)
+    final=bool(summary_turn and brief and not answer.get("followUp") and not answer.get("nextField")
+               and answer.get("sources") and saved_profile(s))
+    s.update(question=public_question(question),brief=brief,evidence=evidence[:1000],evidenceFor=s["id"],
+             finalFor=s["id"] if final else None,offer=token(),providerTicket=token() if final else None,
+             offerProvider="qwen" if final else None,job=None,jobMode=None)
+    return question_buttons(s,answer,final)
+
+def is_final_summary(s):
+    if not s.get("id") or s.get("follow") or s.get("pendingField") or s.get("evidenceFor")!=s["id"]:
+        return False
+    if "finalFor" in s:
+        return s["finalFor"]==s["id"]
+    # Existing completed consultations can use their final button after an upgrade.
+    return s.get("brief") is True and bool(saved_profile(s))
 
 def saved_profile(s):
     return {**s["profile"],**s.get("assessment",{})}
@@ -260,21 +271,20 @@ def model_status(store, uid, s):
     return reply("\n\n".join(sections), back)
 
 
-def renew_qwen_offer(s):
-    s.update(offer=token(), providerTicket=token(), offerProvider="qwen", job=None, jobMode=None)
-    s.pop("listAnalysisIndex", None)
-    s.setdefault("question", "이 공고의 신청 자격과 예외를 확인해 주세요.")
-
-
 def qwen_button(s):
     return button("AI 답변 받기", deep=s["offer"], provider="qwen", confirm=s["providerTicket"])
 
 
 def qwen_offer(s):
-    renew_qwen_offer(s)
-    return reply("‘AI 답변 받기’를 누르면 Qwen에 공고문 발췌, 질문 주제, 입력한 신청 조건(나이·소득·자산 등)을 보내 답변을 받아요. "
-                 "‘원문 근거 보기’를 누르면 지금 확인한 공고문을 바로 볼 수 있어요.",
-                 [qwen_button(s), button("원문 근거 보기", deep=s["offer"])])
+    s.update(offer=token(),providerTicket=token(),offerProvider="qwen",job=None,jobMode=None)
+    return reply("📋 최종 조건 요약\n"+s["evidence"],[qwen_button(s),button("원문 근거 보기",deep=s["offer"])])
+
+def local_detail(s):
+    if not s.get("offer"):
+        s["offer"]=token()
+    text=s.get("evidence") if s.get("evidenceFor")==s.get("id") else None
+    return reply(text or "공고를 선택하면 해당 공고의 근거를 확인할 수 있어요.",
+                 [button("원문 근거 보기",deep=s["offer"]),button("자격 상담 계속"),button("다른 공고 찾기")])
 
 
 def deep_reply(store, uid, s, q, extra, clock):
@@ -289,10 +299,13 @@ def deep_reply(store, uid, s, q, extra, clock):
                  consult(s["id"], s["question"], saved_profile(s), clock, interactive=True)[0])
             evidence = render(a)
         return reply(evidence, [button("자세히"), button("다른 공고 찾기")])
-    if s.get("offerProvider") != "qwen":
-        return qwen_offer(s)
     if q == "분석 상태 확인":
         return model_status(store, uid, s)
+    if not is_final_summary(s):
+        return reply("현재 공고의 신청 조건을 확인 중이에요."+("\n\n💬 "+s["follow"] if s.get("follow") else ""),
+                     current_buttons(s))
+    if s.get("offerProvider") != "qwen":
+        return qwen_offer(s)
     if (q != "AI 답변 받기" or not s.get("providerTicket") or extra.get("confirm") != s["providerTicket"]
             or extra.get("provider") != "qwen"):
         return reply("현재 상담에서 ‘자세히’를 눌러 Qwen 전송 안내를 다시 확인해 주세요.", [button("자세히"), original])
@@ -315,7 +328,7 @@ def condition_lines(text):
 def clarify_amount(s, field, amounts):
     won, ten_thousand_won = amounts
     choices = (f"{won:,}만 원", f"{won:,}원", "모르겠어요")
-    renew_qwen_offer(s)
+    s.update(finalFor=None,offer=None,providerTicket=None,offerProvider=None,job=None,jobMode=None)
     buttons = question_buttons(s, {"nextField": field, "followUp": s["follow"], "choices": choices})
     return reply(f"{FIELDS[field]}으로 입력하신 ‘{won:,}’의 단위를 확인할게요.\n\n"
                  f"{choices[0]}({ten_thousand_won:,}원)인가요, {choices[1]}인가요?", buttons)
@@ -375,34 +388,7 @@ def menus(s,clock,q,recommend,lead=""):
     if not choices: return reply(lead+"수집된 자료에서 이 조건에 맞는 공고를 찾지 못했습니다. 지역이나 주택 유형을 바꿔 보세요.",[button("다른 공고 찾기")])
     nums=["1️⃣","2️⃣","3️⃣"]
     return reply(lead+"\n\n".join(f"{nums[i]} {n['title']}\n{n['status']} · {n['region']}" for i,n in enumerate(choices)),
-                 [button(f"{i}번 공고",choiceMenu=s["menu"]) for i in range(1,len(choices)+1)]
-                 + [button("AI 답변 받기", aiMenu=s["menu"])])
-
-
-def list_ai_reply(store, uid, s, q, extra, clock):
-    menu = extra.get("aiMenu")
-    index_match = re.fullmatch(r"([1-3])번 공고 분석", q)
-    stale = "이전 목록의 버튼이에요. 현재 목록에서 공고를 다시 선택해 주세요."
-    if not menu:
-        return reply(stale, [button("다른 공고 찾기")])
-    if q == "AI 답변 받기" and menu == s.get("menu") and s.get("ids"):
-        if not s.get("listAnalysisTickets"):
-            s["listAnalysisTickets"] = [token() for _ in s["ids"]]
-        rows = [button(f"{i}번 공고 분석", aiMenu=menu, deep=menu, provider="qwen", confirm=ticket)
-                for i, ticket in enumerate(s["listAnalysisTickets"], 1)]
-        titles = [f"{i}번 · {active().notices[nid]['title']}" for i, nid in enumerate(s["ids"], 1)]
-        return reply("어느 공고를 분석할까요?\n\n" + "\n".join(titles), rows)
-    if not index_match or extra.get("provider") != "qwen" or extra.get("deep") != menu or not extra.get("confirm"):
-        return reply(stale, [button("다른 공고 찾기")])
-    index = int(index_match[1])
-    tickets = s.get("listAnalysisTickets", [])
-    if menu == s.get("menu") and index <= len(tickets) and extra["confirm"] == tickets[index-1]:
-        select(s, index, clock)
-        s.update(offer=menu, providerTicket=extra["confirm"], listAnalysisIndex=index)
-    if (menu == s.get("offer") and s.get("listAnalysisIndex") == index
-            and extra["confirm"] == s.get("providerTicket")):
-        return deep_reply(store, uid, s, "AI 답변 받기", extra, clock)
-    return reply(stale, [button("다른 공고 찾기")])
+                 [button(f"{i}번 공고",choiceMenu=s["menu"]) for i in range(1,len(choices)+1)])
 
 def select(s,index,clock):
     c=active()
@@ -426,7 +412,10 @@ def select(s,index,clock):
     if p: sections.append("📋 내 조건 · "+summary(p))
     sections.append(render(res,n["title"]))
     s["shownConditions"]=list(condition_lines(res["text"])) if not original else []
-    return reply("\n\n".join(sections),remember(s,topic,res,brief=not original,source_title=n["title"]))
+    buttons=remember(s,topic,res,brief=not original,source_title=n["title"],summary_turn=False)
+    if not res.get("followUp"):
+        buttons.insert(0,button("최종 조건 요약 보기") if not original else button("자격 상담 계속"))
+    return reply("\n\n".join(sections),buttons)
 
 def skill(store,bot,obj,clock,callback_ready=None):
     u=obj["userRequest"]
@@ -439,6 +428,8 @@ def skill(store,bot,obj,clock,callback_ready=None):
     if not q: raise ValueError()
     extra=(obj.get("action") or {}).get("clientExtra") or {}
     if not isinstance(extra,dict): raise ValueError()
+    if callback_ready is not None:
+        store.observe_callback(u.get("callbackUrl"))
     uid=store.uid(bot,user)
     with store.lock(uid):
         if q in ("처음부터", "새 상담", "새 상담 시작", "상담 시작", "다시 시작", "시작", "처음으로", "안녕", "안녕하세요"):
@@ -468,7 +459,8 @@ def skill(store,bot,obj,clock,callback_ready=None):
 def respond(store,uid,s,q,extra,clock):
     p=s["profile"]
     if "aiMenu" in extra or re.fullmatch(r"[1-3]번 공고 분석", q):
-        return list_ai_reply(store, uid, s, q, extra, clock)
+        choices = [button(f"{i}번 공고",choiceMenu=s["menu"]) for i in range(1,len(s.get("ids",[]))+1)] if s.get("menu") else []
+        return reply("이전 목록의 버튼이에요. 공고를 선택해 조건 확인을 이어가 주세요.",choices or [button("다른 공고 찾기")])
     choice=re.fullmatch(r"([1-3])번\s*공고",q)
     if "choiceMenu" in extra:
         if not choice or not s.get("menu") or extra["choiceMenu"]!=s["menu"]: return reply("이전 목록입니다. 현재 공고 선택을 유지합니다.",[button("다른 공고 찾기")])
@@ -496,8 +488,8 @@ def respond(store,uid,s,q,extra,clock):
                 job = store.jobs.get((uid, s["id"], s["gen"], s["job"]))
             if job and not job[0].done():
                 return model_status(store, uid, s)
-        return qwen_offer(s)
-    if q in ("미확인 항목 다시 보기","자격 상담 계속","자격 확인 계속") and s.get("id"):
+        return qwen_offer(s) if is_final_summary(s) else local_detail(s)
+    if q in ("미확인 항목 다시 보기","자격 상담 계속","자격 확인 계속","최종 조건 요약 보기") and s.get("id"):
         data=s.setdefault("assessment",{})
         if q=="미확인 항목 다시 보기":
             data.pop("deferredFields",None)

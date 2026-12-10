@@ -82,6 +82,44 @@ class DialogueFixture(unittest.TestCase):
         self.assertEqual(self.state(user)["id"], SEOUL)
         return selected
 
+    def assert_no_ai_offer(self, response):
+        self.assertNotRegex(" ".join(b["label"] for b in buttons(response)), r"AI 답변|공고 분석|Qwen")
+        self.assertNotIn("Qwen", self.visible_text(response))
+
+    @staticmethod
+    def visible_text(response):
+        return "\n".join(b["simpleText"]["text"] for b in response["template"]["outputs"])
+
+    def completed_seoul(self, user=USER):
+        before = self.model.call_count
+        menu = self.chat("34세 미혼, 서울에 살고 연봉 4320만 원이에요. "
+                         "연락 메모 qa-person@example.invalid. 서울 공고 추천", user)
+        self.assert_no_ai_offer(menu)
+        response = self.click(self.choice(menu, r"^1번 공고$"), user)
+        for text, is_button in (("무주택이에요", True), ("3순위", False), ("200", False), ("200만 원", True),
+                                ("1억 원", False), ("차량 없음", True), ("일반 내국인", True)):
+            self.assert_no_ai_offer(response)
+            if is_button:
+                response = self.click(self.choice(response, "^" + re.escape(text) + "$"), user)
+            else:
+                response = self.chat(text, user)
+        self.assertEqual(self.state(user)["id"], SEOUL)
+        self.assertFalse(self.state(user).get("pendingField"))
+        self.assertIn("3순위", self.visible_text(response))
+        self.assertEqual(self.model.call_count, before)
+        consent = self.choice(response, r"^AI 답변 받기$")
+        self.assertEqual(consent["extra"]["provider"], "qwen")
+        self.assertIn("Qwen", self.visible_text(response))
+        self.assertRegex(self.visible_text(response), r"보내|보냅|전송")
+        return response
+
+    def original_from(self, response, user=USER):
+        if not any("원문 근거" in b["label"] for b in buttons(response)):
+            response = self.click(self.choice(response, r"자세히|심층"), user)
+        if any("원문 근거" in b["label"] for b in buttons(response)):
+            response = self.click(self.choice(response, r"원문 근거"), user)
+        return response
+
     def legacy(self, prompt, profile, user=USER):
         # Shape issued by the prior service. There was no structured pending-field descriptor.
         saved = {"gen": active().gen.name, "id": SEOUL, "ids": [SEOUL], "profile": dict(profile),
@@ -187,6 +225,11 @@ class DialogueTests(DialogueFixture):
         self.assertIn("3쪽", msg(selected))
         self.assertNotIn("?", msg(selected))
         self.assertFalse(state.get("pendingField"))
+        self.assert_no_ai_offer(selected)
+        summary = self.click(self.choice(selected, r"^최종 조건 요약 보기$"))
+        self.assertEqual(self.choice(summary, r"^AI 답변 받기$")["extra"]["provider"], "qwen")
+        self.assertIn("Qwen", self.visible_text(summary))
+        self.model.assert_not_called()
 
     def test_undetermined_priority_keeps_parent_and_applicant_assessments_separate(self):
         _, groups = self.open_unknown_rank()
@@ -395,9 +438,7 @@ class DialogueTests(DialogueFixture):
         self.click(home)
         self.assertFalse(self.state().get("id"))
         self.assertEqual(self.state()["profile"], {})
-        chosen = self.open_seoul()
-        confirmation = self.click(self.choice(chosen, r"^무주택이에요$"))
-        offer = self.click(self.choice(confirmation, r"자세히|심층"))
+        offer = self.completed_seoul()
         consent = self.choice(offer, r"^AI 답변 받기$")
         self.chat("처음부터")
         self.click(consent)
@@ -405,14 +446,14 @@ class DialogueTests(DialogueFixture):
         self.assertEqual(self.state()["profile"], {})
 
     def test_local_reply_and_deep_offer_require_separate_model_consent(self):
-        selected = self.open_seoul()
-        confirmed = self.click(self.choice(selected, r"^무주택이에요$"))
-        detail = self.choice(confirmed, r"자세히|심층")
-        offer = self.click(detail)
-        evidence = self.choice(offer, r"원문 근거")
-        local = self.click(evidence)
+        confirmed = self.open_seoul()
+        detail = self.click(self.choice(confirmed, r"자세히|심층"))
+        self.assert_no_ai_offer(detail)
+        local = self.original_from(confirmed)
         self.assertIn("출처", msg(local))
-        consent = self.choice(self.chat("자세히"), r"AI 답변")
+        self.chat("처음부터")
+        offer = self.completed_seoul()
+        consent = self.choice(offer, r"AI 답변")
         self.assertEqual(consent["action"], "message")
         self.assertEqual(consent["messageText"], consent["label"])
         self.assertTrue(consent["extra"]["deep"])
@@ -420,11 +461,12 @@ class DialogueTests(DialogueFixture):
         self.chat(consent["messageText"])
         self.chat("분석 상태 확인", extra=consent["extra"])
         self.model.assert_not_called()
-        fresh_consent = self.choice(self.chat("자세히"), r"AI 답변")
+        self.chat("처음부터")
+        fresh_consent = self.choice(self.completed_seoul(), r"AI 답변")
         self.assertNotEqual(fresh_consent["extra"], consent["extra"])
         self.click(consent)
         self.model.assert_not_called()
-        notice = msg(offer)
+        notice = self.visible_text(offer)
         self.assertRegex(notice, r"전송|보내|보냅")
         self.assertRegex(notice, r"조건|소득|프로필")
         self.assertIn("Qwen", notice)
@@ -449,10 +491,8 @@ class DialogueTests(DialogueFixture):
                 for fact in facts:
                     self.assertIn(fact, verified)
                 self.assertRegex(verified, rf"출처[^\n]*공고문 {page}")
-                offer = self.click(self.choice(initial, r"자세히|심층"))
-                evidence_button = self.choice(offer, r"원문 근거")
                 self.restart()
-                self.assertEqual(msg(self.click(evidence_button)), verified)
+                self.assertEqual(msg(self.original_from(initial)), verified)
 
     def test_rent_amount_uses_the_ranked_terms_and_explains_the_missing_monthly_price(self):
         self.open_seoul()

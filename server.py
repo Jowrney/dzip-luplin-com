@@ -90,11 +90,14 @@ class Handler(BaseHTTPRequestHandler):
                 from models import available
                 with self.server.sessions.jobs_lock:
                     callbacks=dict(self.server.sessions.callback_counts)
+                    callback_inputs=dict(self.server.sessions.callback_inputs)
+                    rejected_shape=self.server.sessions.last_rejected_shape
                 self.send(dict(status="ok",generation=c.gen.name,notices=len(c.notices),
                                sol=self.server.sol_status,openai=available("openai") is None,
                                qwen=available("qwen") is None,
                                skill=bool(self.server.skill_key and self.server.bot_id),
-                               skillResponses=self.server.skill_responses,callbacks=callbacks))
+                               skillResponses=self.server.skill_responses,callbacks=callbacks,
+                               callbackInput=callback_inputs,lastRejectedCallbackShape=rejected_shape))
             elif path=="/api/catalog":
                 self.send(dict(notices=[c.describe(n,clock()) for n in c.notices.values()],asOf=clock().isoformat(),
                                collected=c.collected,generation=c.gen.name))

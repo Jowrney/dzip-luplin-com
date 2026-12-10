@@ -11,6 +11,50 @@ CALLBACK_HOST = "bot-api.kakao.com"
 _SEGMENT = r"[A-Za-z0-9_-]+"
 _TOKEN = r"[A-Za-z0-9_~.=-]+"
 _CALLBACK_PATH = re.compile(rf"(?:/v1/bots/{_SEGMENT}/callbacks?(?:/{_TOKEN})?|/callback/{_TOKEN})")
+# These names classify authenticated inputs only; valid_callback_url controls delivery.
+_KAKAO_SUFFIXES = ("kakao.com", "kakaoi.ai", "kakaocdn.net")
+_SERVICE_WORDS = frozenset(("bot", "bots", "api", "talk", "kapi", "cb", "callback", "chatbot", "skill",
+                            "skills", "kakaoi", "i", "openbuilder", "builder", "channel", "prod", "dev", "test"))
+_ROUTE_WORDS = frozenset(("api", "v1", "v2", "v3", "bot", "bots", "callback", "callbacks", "skill",
+                          "skills", "channel", "channels", "chatbot", "openbuilder", "kakaoi"))
+
+
+def callback_shape(value):
+    """Return bounded public vocabulary for counters. Never return any opaque URL component."""
+    if value is None or value == "":
+        return {"status": "missing"}
+    if valid_callback_url(value):
+        return {"status": "valid"}
+    if not isinstance(value, str) or not value.isascii() or len(value) > 8192:
+        return {"status": "other"}
+    try:
+        target = urlsplit(value)
+        host = target.hostname or ""
+    except ValueError:
+        return {"status": "other"}
+    if target.scheme != "https" or target.username is not None or target.password is not None:
+        return {"status": "other"}
+    suffix = next((s for s in _KAKAO_SUFFIXES if host == s or host.endswith("." + s)), None)
+    if not suffix:
+        return {"status": "other"}
+    labels = host[:-len(suffix)].rstrip(".").split(".") if host != suffix else []
+    def service_label(label):
+        words = label.split("-")
+        return len(words) <= 3 and all(word in _SERVICE_WORDS for word in words)
+    public_host = host if len(labels) <= 3 and all(service_label(label) for label in labels) else "*." + suffix
+    parts = target.path.strip("/").split("/") if target.path.strip("/") else []
+    shape = []
+    past_callback = False
+    opaque_next = False
+    for segment in parts[:8]:
+        public = segment if not (past_callback or opaque_next) and segment in _ROUTE_WORDS else "*"
+        shape.append(public)
+        past_callback |= public in ("callback", "callbacks")
+        opaque_next = public in ("bots", "channels", "skills")
+    if len(parts) > 8:
+        shape.append("…")
+    return {"status": "kakao-rejected", "host": public_host, "path": "/" + "/".join(shape),
+            "hasQuery": bool(target.query)}
 
 
 def valid_callback_url(value):
