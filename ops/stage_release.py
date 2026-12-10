@@ -23,6 +23,9 @@ def stage():
         "static/style.css", "ops/hosted.py", "ops/public_gateway.py", "ops/Start-Native.ps1",
         "ops/server_check.py", "ops/deploy-config.ps1",
     )]
+    # Public site and admin console (served by the Dzip-Site task behind DZIP_SITE_PORT).
+    files += sorted(f for f in (APP / "app").rglob("*")
+                    if f.is_file() and "__pycache__" not in f.parts and f.name != ".DS_Store")
     with TemporaryDirectory(prefix="dzip-release-") as td, connection() as conn:
         remote = deployment_root(conn)
         packed=Path(td)/(release+".zip")
